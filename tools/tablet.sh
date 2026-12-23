@@ -44,5 +44,6 @@ read -r w h < <(adb shell wm size | tail -1 | grep -o '[0-9]*x[0-9]*' | tr x ' '
 for i in 30 36 42; do adb shell input tap $((w * i / 100)) $((h * 36 / 100)); sleep 1; done
 tap "Tocar"; sleep 3
 adb exec-out screencap -p > tablet/release.png
+tap "Pausar"
 adb shell pidof app.pautas
 if adb logcat -d | grep -E 'FATAL EXCEPTION|Fatal signal'; then exit 1; fi

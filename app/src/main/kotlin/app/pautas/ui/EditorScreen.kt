@@ -126,7 +126,7 @@ private fun Palette(m: EditorModel, open: (Sheet) -> Unit) {
     var dyns by remember { mutableStateOf(false) }
     var tups by remember { mutableStateOf(false) }
     @Composable fun Sep() = VerticalDivider(Modifier.height(32.dp).padding(horizontal = 4.dp))
-    @Composable fun Key(label: String, on: Boolean = false, enabled: Boolean = true, glyph: String? = null, icon: ImageVector? = null, text: String? = null, space: Float = 6f, onClick: () -> Unit) = PaletteButton(label, on, enabled, glyph, icon, text, space, 40.dp, onClick)
+    @Composable fun Key(label: String, on: Boolean = false, enabled: Boolean = true, glyph: String? = null, icon: ImageVector? = null, text: String? = null, space: Float = 6f, onClick: () -> Unit) = PaletteButton(label, on, enabled, glyph, icon, text, space, 39.dp, onClick)
     Row(Modifier.fillMaxWidth().height(60.dp).padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
     Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically) {
         val one = if (!insert && m.selection.size == 1) m.score?.locate()?.firstOrNull { it.second.id in m.selection }?.second else null

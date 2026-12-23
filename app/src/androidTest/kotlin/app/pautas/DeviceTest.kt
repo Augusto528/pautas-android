@@ -13,6 +13,7 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.Window
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.test.platform.app.InstrumentationRegistry
@@ -94,9 +95,14 @@ class DeviceTest {
         Log.i("PautasTest", "quadros em 2 s parado: ${frames.get()}")
         assertTrue("redesenhou ${frames.get()} vezes em 2 s parado", frames.get() < 20)
 
-        rule.onNodeWithContentDescription("Tocar").performClick()
+        // tocando, a tela anima sem parar e a regra do Compose só ficaria ociosa no fim da música: a pausa é um toque de verdade
+        val play = rule.onNodeWithContentDescription("Tocar").fetchSemanticsNode().let { it.positionOnScreen + Offset(it.size.width / 2f, it.size.height / 2f) }
+        val t = SystemClock.uptimeMillis()
+        rule.onNodeWithContentDescription("Tocar").performTouchInput { click() }
         SystemClock.sleep(2000); sh("screencap -p $OUT/5-tocando.png")
-        rule.onNodeWithContentDescription("Pausar").performClick()
+        sh("input tap ${play.x.toInt()} ${play.y.toInt()}")
+        rule.onNodeWithContentDescription("Tocar").assertExists()
+        assertTrue("a pausa não parou a música", SystemClock.uptimeMillis() - t < 15000)
         for ((i, s) in listOf("Instrumentos e volumes", "Título, compositor e página", "Exportar", "Versões").withIndex()) {
             menu(s); shot("${6 + i}-dialogo"); rule.onNodeWithText(if (i == 1) "Cancelar" else "Fechar").performClick()
         }
