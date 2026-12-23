@@ -12,7 +12,11 @@ import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import app.pautas.core.io.Library
 import app.pautas.core.model.*
+import app.pautas.core.recognition.HandStore
+import app.pautas.core.recognition.SymbolNet
+import app.pautas.core.recognition.Trainer
 import app.pautas.ui.ScoreView
+import app.pautas.ui.TrainingPad
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
@@ -48,13 +52,14 @@ class AppTest {
     private fun find(v: View): ScoreView? = v as? ScoreView ?: (v as? ViewGroup)?.let { g -> (0 until g.childCount).firstNotNullOfOrNull { find(g.getChildAt(it)) } }
 
     /** Traço de caneta em espaços de pauta, na página 0. */
-    private fun pen(view: ScoreView, pts: List<Pair<Float, Float>>) = rule.runOnUiThread {
-        val scale = view.width / (120f + 4)         // A4 com espaço de 1,75 mm = 120 espaços; mais as margens
+    private fun pen(view: ScoreView, pts: List<Pair<Float, Float>>) = (view.width / (120f + 4)).let { k -> stylus(view, pts.map { (x, y) -> (x + 2) * k to (y + 2) * k }) }        // A4 com espaço de 1,75 mm = 120 espaços; mais as margens
+
+    private fun stylus(view: View, pts: List<Pair<Float, Float>>) = rule.runOnUiThread {
         val t0 = SystemClock.uptimeMillis()
         pts.forEachIndexed { i, (x, y) ->
             val act = if (i == 0) MotionEvent.ACTION_DOWN else if (i == pts.lastIndex) MotionEvent.ACTION_UP else MotionEvent.ACTION_MOVE
             val pp = MotionEvent.PointerProperties().apply { id = 0; toolType = MotionEvent.TOOL_TYPE_STYLUS }
-            val pc = MotionEvent.PointerCoords().apply { this.x = (x + 2) * scale; this.y = (y + 2) * scale; pressure = .5f; size = .1f }
+            val pc = MotionEvent.PointerCoords().apply { this.x = x; this.y = y; pressure = .5f; size = .1f }
             val e = MotionEvent.obtain(t0, t0 + i * 8, act, 1, arrayOf(pp), arrayOf(pc), 0, 0, 1f, 1f, 1, 0, InputDevice.SOURCE_STYLUS, 0)
             view.dispatchTouchEvent(e); e.recycle()
         }
@@ -90,5 +95,29 @@ class AppTest {
         rule.onNodeWithContentDescription("Voltar").performClick()
         until(20000) { rule.onAllNodesWithText("Prelúdio").fetchSemanticsNodes().isNotEmpty() }
         shot("6-biblioteca")
+    }
+
+    private fun pad(v: View): TrainingPad? = v as? TrainingPad ?: (v as? ViewGroup)?.let { g -> (0 until g.childCount).firstNotNullOfOrNull { pad(g.getChildAt(it)) } }
+
+    @Test fun `treinar com a propria letra`() {
+        rule.onNodeWithText("Treinar com minha letra").performClick()
+        until(20000) { rule.onAllNodesWithText("Começar").fetchSemanticsNodes().isNotEmpty() }
+        shot("7-treino"); rule.onNodeWithText("Ajustar o reconhecimento").assertIsNotEnabled()
+        rule.onNodeWithText("Começar").performClick(); rule.waitForIdle()
+        val v = pad(rule.activity.window.decorView)!!; val k = 14 * rule.activity.resources.displayMetrics.density
+        val left = (v.width / k - 55) / 2; val top = v.height / k / 2 - 3
+        for (c in 1..4) stylus(v, (0..24).map { i -> (left + c * 11 + 5 + .75f * cos(i * PI / 12).toFloat()) * k to (top + 2 + .5f * sin(i * PI / 12).toFloat()) * k })
+        shot("8-exercicio")
+        rule.onNodeWithText("Guardar e seguir").performClick()
+        until(20000) { rule.onAllNodesWithText("Mínima, haste para cima").fetchSemanticsNodes().isNotEmpty() }
+        val l = HandStore(File(rule.activity.filesDir, "letra")).samples()
+        assertEquals(List(4) { "Whole-Note" }, l.map { it.simbolo }); assertEquals(List(4) { 1 }, l.map { it.strokes.size })
+        assertTrue(l.all { s -> Trainer.reads(s, SymbolNet.default, 1f)!! && s.strokes[0].let { it.x0 in 4f..4.5f && it.y0 in 1.3f..1.7f } })
+        rule.onNodeWithContentDescription("Voltar à lista").performClick()
+        until(20000) { rule.onAllNodesWithText("4 amostras").fetchSemanticsNodes().size == 1 }
+        shot("9-treino-com-amostras")
+        rule.onNodeWithText("Apagar tudo").performClick(); rule.onNodeWithText("Apagar").performClick()
+        until(20000) { rule.onAllNodesWithText("4 amostras").fetchSemanticsNodes().isEmpty() }
+        rule.onNodeWithContentDescription("Voltar").performClick(); rule.onNodeWithText("Nova partitura").assertExists()
     }
 }
