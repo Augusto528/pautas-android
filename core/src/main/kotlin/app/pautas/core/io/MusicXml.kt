@@ -1,0 +1,410 @@
+package app.pautas.core.io
+
+import app.pautas.core.model.*
+import org.w3c.dom.Element
+import org.w3c.dom.Node
+import org.xml.sax.InputSource
+import java.io.IOException
+import java.io.StringReader
+import java.util.zip.ZipInputStream
+import javax.xml.parsers.DocumentBuilderFactory
+
+/** MusicXML 4.0 (score-partwise). */
+object MusicXml {
+    // ------------------------------------------------------------ exportação
+
+    fun write(source: Score, ids: () -> Long): String {
+        val score = source.completed(ids)
+        val sb = StringBuilder()
+        fun esc(s: String) = s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;")
+        fun l(s: String) { sb.append(s).append('\n') }
+        l("""<?xml version="1.0" encoding="UTF-8"?>""")
+        l("""<!DOCTYPE score-partwise PUBLIC "-//Recordare//DTD MusicXML 4.0 Partwise//EN" "http://www.musicxml.org/dtds/partwise.dtd">""")
+        l("""<score-partwise version="4.0">""")
+        l("<work><work-title>${esc(score.title)}</work-title></work>")
+        l("""<identification><creator type="composer">${esc(score.composer)}</creator><encoding><software>Pautas</software></encoding></identification>""")
+        l("<part-list>")
+        score.parts.forEachIndexed { i, p ->
+            l("""<score-part id="P${i + 1}"><part-name>${esc(p.name)}</part-name><part-abbreviation>${esc(p.inst.abbr)}</part-abbreviation>""")
+            l("""<score-instrument id="P${i + 1}-I1"><instrument-name>${esc(p.inst.label)}</instrument-name></score-instrument>""")
+            l("""<midi-instrument id="P${i + 1}-I1"><midi-channel>${if (p.inst.drums) 10 else i % 9 + 1}</midi-channel><midi-program>${p.inst.program + 1}</midi-program><volume>${(p.volume * 100).toInt()}</volume><pan>${((p.pan - .5f) * 180).toInt()}</pan></midi-instrument></score-part>""")
+        }
+        l("</part-list>")
+        score.parts.forEachIndexed { pi, part ->
+            l("""<part id="P${pi + 1}">""")
+            val starts = part.staves.map { st -> st.spans.withIndex().groupBy { it.value.start } }
+            val ends = part.staves.map { st -> st.spans.withIndex().groupBy { it.value.end } }
+            val tieIn = HashMap<Pair<Int, Int>, Set<Pitch>>()
+            for (m in score.measures.indices) {
+                val info = score.measures[m]
+                l("""<measure number="${m + 1}"${if (info.length != null) " implicit=\"yes\"" else ""}>""")
+                if (info.repeatStart || info.volta != null && info.volta != score.measures.getOrNull(m - 1)?.volta) {
+                    sb.append("""<barline location="left">""")
+                    if (info.volta != null && info.volta != score.measures.getOrNull(m - 1)?.volta) sb.append("""<ending number="${info.volta}" type="start"/>""")
+                    if (info.repeatStart) sb.append("""<repeat direction="forward"/>""")
+                    l("</barline>")
+                }
+                val clefs = part.staves.map { if (m == 0) it.clefs[0] else it.bars[m].clef }
+                val time = info.time ?: if (m == 0) score.times[0] else null
+                val key = if (m == 0 || info.key != null) score.writtenKey(part, m) else null
+                if (m == 0 || time != null || key != null || clefs.any { it != null }) {
+                    sb.append("<attributes>")
+                    if (m == 0) sb.append("<divisions>$TPQ</divisions>")
+                    key?.let { sb.append("<key><fifths>$it</fifths></key>") }
+                    time?.let { sb.append("<time${if (it.symbol) if (it.unit == 2) " symbol=\"cut\"" else " symbol=\"common\"" else ""}><beats>${it.beats}</beats><beat-type>${it.unit}</beat-type></time>") }
+                    if (m == 0) sb.append("<staves>${part.staves.size}</staves>")
+                    clefs.forEachIndexed { i, c -> c?.let {
+                        sb.append("<clef number=\"${i + 1}\"><sign>${it.xmlSign}</sign>${if (it == Clef.PERCUSSION) "" else "<line>${it.line}</line>"}${if (it.octave != 0) "<clef-octave-change>${it.octave}</clef-octave-change>" else ""}</clef>")
+                    } }
+                    if (m == 0 && part.inst.semis != 0) {
+                        val o = part.inst.semis / 12
+                        sb.append("<transpose><diatonic>${part.inst.steps - 7 * o}</diatonic><chromatic>${part.inst.semis - 12 * o}</chromatic>${if (o != 0) "<octave-change>$o</octave-change>" else ""}</transpose>")
+                    }
+                    l("</attributes>")
+                }
+                if (pi == 0 && (info.bpm != null || info.tempoText != null)) {
+                    sb.append("""<direction placement="above">""")
+                    info.tempoText?.let { sb.append("""<direction-type><words font-weight="bold">${esc(it)}</words></direction-type>""") }
+                    info.bpm?.let { sb.append("<direction-type><metronome><beat-unit>quarter</beat-unit><per-minute>$it</per-minute></metronome></direction-type>") }
+                    info.bpm?.let { sb.append("""<sound tempo="$it"/>""") }
+                    l("</direction>")
+                }
+                val cap = score.capacity(m)
+                var back = 0
+                part.staves.forEachIndexed { si, st ->
+                    st.bars[m].voices.forEachIndexed voices@{ vi, v ->
+                        if (vi > 0 && v.isEmpty()) return@voices
+                        if (back > 0) l("<backup><duration>$back</duration></backup>")
+                        val tail = "<voice>${si * 4 + vi + 1}</voice>"
+                        val staff = "<staff>${si + 1}</staff>"
+                        if (v.isEmpty()) { l("<note><rest measure=\"yes\"/><duration>$cap</duration>$tail$staff</note>"); back = cap; return@voices }
+                        v.forEachIndexed { ei, e ->
+                            fun dir(place: String, body: String) = l("""<direction placement="$place"><direction-type>$body</direction-type>$tail$staff</direction>""")
+                            e.text?.let { dir("above", """<words font-style="italic">${esc(it)}</words>""") }
+                            e.dynamic?.let { dir("below", "<dynamics><${it.xml}/></dynamics>") }
+                            starts[si][e.id].orEmpty().filter { it.value.type != SpanType.SLUR }.forEach { dir("below", """<wedge type="${it.value.type.name.lowercase()}" number="${it.index % 6 + 1}"/>""") }
+                            val t = e.dur.tuplet
+                            val from = tieIn[si to vi].orEmpty()
+                            val shape = buildString {
+                                append("<type>${e.dur.base.xml}</type>"); repeat(e.dur.dots) { append("<dot/>") }
+                            }
+                            val mod = t?.let { "<time-modification><actual-notes>${it.actual}</actual-notes><normal-notes>${it.normal}</normal-notes></time-modification>" } ?: ""
+                            val shared = buildString {
+                                if (t != null && v.getOrNull(ei - 1)?.dur?.tuplet?.id != t.id) append("""<tuplet type="start"/>""")
+                                if (t != null && v.getOrNull(ei + 1)?.dur?.tuplet?.id != t.id) append("""<tuplet type="stop"/>""")
+                                ends[si][e.id].orEmpty().filter { it.value.type == SpanType.SLUR }.forEach { append("""<slur type="stop" number="${it.index % 6 + 1}"/>""") }
+                                starts[si][e.id].orEmpty().filter { it.value.type == SpanType.SLUR }.forEach { append("""<slur type="start" number="${it.index % 6 + 1}"/>""") }
+                                val art = e.articulations.filter { it != Articulation.FERMATA && it != Articulation.TRILL }
+                                if (Articulation.TRILL in e.articulations) append("<ornaments><trill-mark/></ornaments>")
+                                if (art.isNotEmpty()) append("<articulations>${art.joinToString("") { "<${it.xml}/>" }}</articulations>")
+                                if (Articulation.FERMATA in e.articulations) append("<fermata/>")
+                            }
+                            if (e.isRest) l("<note><rest/><duration>${e.ticks}</duration>$tail$shape$mod$staff${if (shared.isEmpty()) "" else "<notations>$shared</notations>"}</note>")
+                            else e.notes.forEachIndexed { ni, n ->
+                                val p = n.pitch
+                                val stop = p in from
+                                sb.append("<note>"); if (ni > 0) sb.append("<chord/>")
+                                if (part.inst.drums) sb.append("<unpitched><display-step>${"CDEFGAB"[p.step]}</display-step><display-octave>${p.octave}</display-octave></unpitched>")
+                                else sb.append("<pitch><step>${"CDEFGAB"[p.step]}</step>${if (p.alter != 0) "<alter>${p.alter}</alter>" else ""}<octave>${p.octave}</octave></pitch>")
+                                sb.append("<duration>${e.ticks}</duration>")
+                                if (stop) sb.append("""<tie type="stop"/>"""); if (n.tie) sb.append("""<tie type="start"/>""")
+                                sb.append(tail).append(shape).append(mod)
+                                if (part.inst.drums && Instrument.drumCross(p)) sb.append("<notehead>x</notehead>")
+                                sb.append(staff)
+                                val nots = (if (stop) """<tied type="stop"/>""" else "") + (if (n.tie) """<tied type="start"/>""" else "") + if (ni == 0) shared else ""
+                                if (nots.isNotEmpty()) sb.append("<notations>$nots</notations>")
+                                l("</note>")
+                            }
+                            ends[si][e.id].orEmpty().filter { it.value.type != SpanType.SLUR }.forEach { dir("below", """<wedge type="stop" number="${it.index % 6 + 1}"/>""") }
+                            tieIn[si to vi] = e.notes.filter { it.tie }.map { it.pitch }.toSet()
+                        }
+                        back = v.sumOf { it.ticks }
+                    }
+                }
+                val closeVolta = info.volta != null && info.volta != score.measures.getOrNull(m + 1)?.volta
+                if (info.repeatEnd || info.barline != Barline.NORMAL || closeVolta) {
+                    sb.append("""<barline location="right">""")
+                    if (info.repeatEnd || info.barline == Barline.FINAL) sb.append("<bar-style>light-heavy</bar-style>")
+                    else if (info.barline == Barline.DOUBLE) sb.append("<bar-style>light-light</bar-style>")
+                    if (closeVolta) sb.append("""<ending number="${info.volta}" type="stop"/>""")
+                    if (info.repeatEnd) sb.append("""<repeat direction="backward"/>""")
+                    l("</barline>")
+                }
+                l("</measure>")
+            }
+            l("</part>")
+        }
+        l("</score-partwise>")
+        return sb.toString()
+    }
+
+    // ------------------------------------------------------------ importação
+
+    class Result(val score: Score, val warnings: List<String>)
+
+    /** Aceita .musicxml/.xml e .mxl (compactado). */
+    fun read(data: ByteArray, ids: () -> Long): Result {
+        val xml = if (data.size > 2 && data[0] == 'P'.code.toByte() && data[1] == 'K'.code.toByte()) unzip(data) else data
+        val doc = try {
+            DocumentBuilderFactory.newInstance().newDocumentBuilder().apply {
+                setEntityResolver { _, _ -> InputSource(StringReader("")) }     // nunca busca DTD/entidades externas
+                setErrorHandler(null)
+            }.parse(xml.inputStream())
+        } catch (e: Exception) { throw IOException("O arquivo não é um MusicXML válido", e) }
+        if (doc.documentElement.tagName != "score-partwise") throw IOException("Só o formato MusicXML por partes (partwise) é aceito")
+        return Reader(doc.documentElement, ids).read()
+    }
+
+    private fun unzip(data: ByteArray): ByteArray {
+        val files = LinkedHashMap<String, ByteArray>()
+        ZipInputStream(data.inputStream()).use { z ->
+            var total = 0L
+            while (true) {
+                val e = z.nextEntry ?: break
+                if (e.isDirectory) continue
+                val out = java.io.ByteArrayOutputStream(); val buf = ByteArray(8192)
+                while (true) {
+                    val n = z.read(buf); if (n < 0) break
+                    total += n; if (total > 200_000_000) throw IOException("Arquivo .mxl grande demais")
+                    out.write(buf, 0, n)
+                }
+                files[e.name] = out.toByteArray()
+            }
+        }
+        val root = files["META-INF/container.xml"]?.decodeToString()?.let { Regex("full-path=\"([^\"]+)\"").find(it)?.groupValues?.get(1) }
+        return files[root] ?: files.entries.firstOrNull { !it.key.startsWith("META-INF") && (it.key.endsWith(".xml") || it.key.endsWith(".musicxml")) }?.value
+            ?: throw IOException("O arquivo .mxl não contém partitura")
+    }
+
+    private fun Element.kids(name: String? = null): List<Element> = buildList {
+        var n: Node? = firstChild
+        while (n != null) { if (n is Element && (name == null || n.tagName == name)) add(n); n = n.nextSibling }
+    }
+    private fun Element.kid(name: String) = kids(name).firstOrNull()
+    private fun Element.path(vararg p: String): Element? = p.fold(this as Element?) { e, n -> e?.kid(n) }
+    private fun Element.str(vararg p: String) = path(*p)?.textContent?.trim()
+    private fun Element.int(vararg p: String) = str(*p)?.toDoubleOrNull()?.toInt()
+
+    private class Reader(private val root: Element, private val ids: () -> Long) {
+        private val warn = LinkedHashSet<String>()
+        private val measures = mutableListOf<Measure>()
+
+        fun read(): Result {
+            val parts = root.kids("part")
+            if (parts.isEmpty()) throw IOException("A partitura não tem partes")
+            val n = parts.maxOf { it.kids("measure").size }
+            repeat(n) { measures += Measure() }
+            // Primeiro as informações globais, que as partes consultam.
+            val out = parts.map { part(it, n) }
+            if (measures[0].time == null) measures[0] = measures[0].copy(time = TimeSig(4, 4))
+            val title = root.str("work", "work-title") ?: root.str("movement-title") ?: ""
+            val composer = root.kid("identification")?.kids("creator")?.let { c -> (c.firstOrNull { it.getAttribute("type") == "composer" } ?: c.firstOrNull())?.textContent?.trim() } ?: ""
+            return Result(Score(title, composer, measures.toList(), out), warn.toList())
+        }
+
+        private class VoiceBuf { val evs = mutableListOf<Event>(); var at = 0 }
+
+        private fun part(el: Element, count: Int): Part {
+            val def = root.kid("part-list")?.kids("score-part")?.firstOrNull { it.getAttribute("id") == el.getAttribute("id") }
+            val ms = el.kids("measure")
+            val firstAttr = ms.firstOrNull()?.kid("attributes")
+            val nStaves = (firstAttr?.int("staves") ?: 1).coerceIn(1, 4)
+            val tr = ms.firstNotNullOfOrNull { it.path("attributes", "transpose") }
+            val semis = (tr?.int("chromatic") ?: 0) + 12 * (tr?.int("octave-change") ?: 0)
+            val percussion = ms.firstNotNullOfOrNull { it.path("attributes", "clef", "sign") }?.textContent == "percussion"
+            val name = def?.str("part-name").orEmpty()
+            val prog = (def?.int("midi-instrument", "midi-program") ?: 1) - 1
+            val inst = pick(name, def?.str("score-instrument", "instrument-name").orEmpty(), prog, semis, nStaves, percussion)
+            if (inst.semis != semis && !inst.drums) warn += "Transposição de \"$name\" convertida para ${inst.label}"
+            val shift = if (inst.drums) 0 else semis - inst.semis
+
+            val staves = List(nStaves) { mutableListOf<Bar>() }
+            val clef0 = arrayOfNulls<Clef>(nStaves)
+            val clefPending = arrayOfNulls<Clef>(nStaves)
+            val spans = List(nStaves) { mutableListOf<Span>() }
+            val open = HashMap<String, Pair<SpanType, Long>>()
+            var div = 1
+            var time = TimeSig(4, 4)
+            var tuplet: Tuplet? = null; var tupLeft = 0
+            val pendingWedge = mutableListOf<Triple<Int, SpanType, String>>()
+
+            for (mi in 0 until count) {
+                val me = ms.getOrNull(mi)
+                val voices = List(nStaves) { LinkedHashMap<String, VoiceBuf>() }
+                var cur = 0; var maxAt = 0
+                var dyn: Dynamic? = null; var dynStaff = 0; var words: String? = null
+                var last: Pair<VoiceBuf, Int>? = null
+                val lastId = arrayOfNulls<Long>(nStaves)
+                for (c in me?.kids().orEmpty()) when (c.tagName) {
+                    "attributes" -> {
+                        c.int("divisions")?.let { div = it.coerceAtLeast(1) }
+                        c.kid("time")?.let { t ->
+                            val b = t.str("beats")?.split("+")?.sumOf { it.trim().toIntOrNull() ?: 0 }; val u = t.int("beat-type")
+                            if (b != null && u != null && b in 1..64 && u in listOf(1, 2, 4, 8, 16, 32)) {
+                                time = TimeSig(b, u, t.getAttribute("symbol").let { it == "common" || it == "cut" })
+                                measures[mi] = measures[mi].copy(time = time)
+                            } else warn += "Fórmula de compasso não reconhecida no compasso ${mi + 1}"
+                        }
+                        c.int("key", "fifths")?.let { f ->
+                            if (!inst.drums) (-7..7).sortedBy { Math.abs(it) }.firstOrNull { Instrument.writtenKey(it, semis) == f }?.let { k ->
+                                if (measures[mi].key == null) measures[mi] = measures[mi].copy(key = k)
+                            }
+                        }
+                        for (k in c.kids("clef")) {
+                            val s = ((k.getAttribute("number").toIntOrNull() ?: 1) - 1).coerceIn(0, nStaves - 1)
+                            val cl = clef(k.str("sign"), k.int("line"), k.int("clef-octave-change") ?: 0)
+                            if (cl == null) warn += "Clave não suportada no compasso ${mi + 1}"
+                            else if (mi == 0 && clef0[s] == null) clef0[s] = cl
+                            else { if (cur > 0) warn += "Mudança de clave no meio do compasso ${mi + 1} movida para a barra"; clefPending[s] = cl }
+                        }
+                    }
+                    "backup" -> cur = (cur - ticks(c, div)).coerceAtLeast(0)
+                    "forward" -> { cur += ticks(c, div); maxAt = maxOf(maxAt, cur) }
+                    "sound" -> c.getAttribute("tempo").toDoubleOrNull()?.let { setTempo(mi, it) }
+                    "barline" -> barline(c, mi)
+                    "direction" -> {
+                        val st = ((c.int("staff") ?: 1) - 1).coerceIn(0, nStaves - 1)
+                        c.kid("sound")?.getAttribute("tempo")?.toDoubleOrNull()?.let { setTempo(mi, it) }
+                        for (dt in c.kids("direction-type")) for (d in dt.kids()) when (d.tagName) {
+                            "dynamics" -> d.kids().firstOrNull()?.let { x -> Dynamic.entries.firstOrNull { it.xml == x.tagName }?.let { dyn = it; dynStaff = st } ?: run { warn += "Dinâmica \"${x.tagName}\" ignorada" } }
+                            "words" -> if (cur == 0 && c.kid("sound")?.hasAttribute("tempo") == true) measures[mi] = measures[mi].copy(tempoText = d.textContent.trim().ifEmpty { null })
+                                else words = d.textContent.trim().ifEmpty { null }
+                            "metronome" -> d.str("per-minute")?.toDoubleOrNull()?.let { bpm ->
+                                val unit = Base.entries.firstOrNull { it.xml == d.str("beat-unit") } ?: Base.QUARTER
+                                setTempo(mi, bpm * Duration(unit, d.kids("beat-unit-dot").size).ticks / TPQ)
+                            }
+                            "wedge" -> {
+                                val key = "w$st-${d.getAttribute("number")}"
+                                when (d.getAttribute("type")) {
+                                    "crescendo" -> pendingWedge += Triple(st, SpanType.CRESCENDO, key)
+                                    "diminuendo" -> pendingWedge += Triple(st, SpanType.DIMINUENDO, key)
+                                    "stop" -> { val o = open.remove(key); val e = lastId[st]; if (o != null && e != null && o.second != e) spans[st] += Span(o.first, o.second, e) }
+                                }
+                            }
+                            else -> {}
+                        }
+                    }
+                    "note" -> {
+                        if (c.kid("grace") != null) { warn += "Apojaturas foram ignoradas"; continue }
+                        if (c.kid("cue") != null) { warn += "Notas guia foram ignoradas"; continue }
+                        if (c.kid("lyric") != null) warn += "Letras de música foram ignoradas"
+                        val st = ((c.int("staff") ?: 1) - 1).coerceIn(0, nStaves - 1)
+                        val len = ticks(c, div)
+                        val pitch = pitch(c, inst, shift, mi)
+                        val tie = c.kids("tie").any { it.getAttribute("type") == "start" } || c.kid("notations")?.kids("tied")?.any { it.getAttribute("type") == "start" } == true
+                        if (c.kid("chord") != null) {
+                            val (buf, i) = last ?: continue
+                            if (pitch != null) buf.evs[i] = buf.evs[i].let { e -> e.copy(notes = (e.notes + Note(pitch, tie)).distinctBy { it.pitch.diatonic to it.pitch.alter }.sortedBy { it.pitch }) }
+                            continue
+                        }
+                        val buf = voices[st].getOrPut(c.str("voice") ?: "1") { VoiceBuf() }
+                        val whole = c.kid("rest")?.getAttribute("measure") == "yes" || pitch == null && c.str("type") == null && len >= time.ticks
+                        if (cur < buf.at) { warn += "Notas sobrepostas na mesma voz no compasso ${mi + 1} foram ignoradas"; cur += len; last = null; continue }
+                        if (cur > buf.at) { buf.evs += restsAt(buf.at, cur, ids); buf.at = cur }
+                        if (whole) { cur += len; maxAt = maxOf(maxAt, cur); last = null; if (buf.at > 0) { buf.evs += restsAt(buf.at, cur, ids); buf.at = cur }; continue }
+                        // figura
+                        val nots = c.kids("notations")
+                        val act = c.int("time-modification", "actual-notes"); val nor = c.int("time-modification", "normal-notes")
+                        val base = Base.entries.firstOrNull { it.xml == c.str("type") }
+                        val dots = c.kids("dot").size
+                        var durs: List<Duration>
+                        if (base != null && base.ordinal + dots <= Base.N64.ordinal && act != null && nor != null && act in 2..32 && nor in 1..32 && act != nor) {
+                            if (tuplet == null || tuplet!!.actual != act) { tuplet = Tuplet(act, nor, ids()); tupLeft = base.ticks * nor }
+                            durs = listOf(Duration(base, dots, tuplet))
+                            tupLeft -= durs[0].ticks
+                            val explicit = nots.any { n -> n.kids("tuplet").any { it.getAttribute("type") == "stop" } }
+                            if (explicit || tupLeft <= 0) tuplet = null
+                        } else { durs = if (base != null && base.ordinal + dots <= Base.N64.ordinal) listOf(Duration(base, dots)) else Duration.split(len)
+                            if (durs.sumOf { it.ticks } != len && base != null) durs = Duration.split(len) }
+                        if (durs.isEmpty()) { cur += len; last = null; continue }
+                        val arts = buildSet {
+                            for (nn in nots) {
+                                if (nn.kid("fermata") != null) add(Articulation.FERMATA)
+                                if (nn.path("ornaments", "trill-mark") != null) add(Articulation.TRILL)
+                                nn.kids("articulations").flatMap { it.kids() }.forEach { a -> Articulation.entries.firstOrNull { it.xml == a.tagName }?.let { add(it) } ?: run { warn += "Articulação \"${a.tagName}\" ignorada" } }
+                            }
+                        }
+                        val id = ids()
+                        durs.forEachIndexed { i, d ->
+                            buf.evs += Event(if (i == 0) id else ids(), d, listOfNotNull(pitch?.let { Note(it, tie || i < durs.lastIndex) }),
+                                if (i == 0) arts else emptySet(), if (i == 0 && dyn != null && dynStaff == st) dyn else null, if (i == 0) words else null)
+                        }
+                        if (dynStaff == st) dyn = null
+                        words = null
+                        last = if (pitch == null) null else buf to buf.evs.lastIndex
+                        lastId[st] = id
+                        pendingWedge.filter { it.first == st }.forEach { open[it.third] = it.second to id; pendingWedge.remove(it) }
+                        for (sl in nots.flatMap { it.kids("slur") }) {
+                            val key = "s$st-${sl.getAttribute("number").ifEmpty { "1" }}"
+                            when (sl.getAttribute("type")) {
+                                "start" -> open["$key+"] = SpanType.SLUR to id
+                                "stop" -> open.remove(key)?.let { spans[st] += Span(SpanType.SLUR, it.second, id) }
+                            }
+                        }
+                        // um fim e um início com o mesmo número na mesma nota: o início só vale depois
+                        open.keys.filter { it.endsWith("+") }.forEach { k -> open[k.dropLast(1)] = open.remove(k)!! }
+                        cur += durs.sumOf { it.ticks }; buf.at = cur; maxAt = maxOf(maxAt, cur)
+                    }
+                    else -> {}
+                }
+                volta?.let { measures[mi] = measures[mi].copy(volta = it) }   // casa de vários compassos
+                val cap = time.ticks
+                if (me != null && maxAt in 1 until cap && (mi == 0 || me.getAttribute("implicit") == "yes")) measures[mi] = measures[mi].copy(length = maxOf(maxAt, measures[mi].length ?: 0))
+                voices.forEachIndexed { s, map ->
+                    val vs = map.values.map { b -> if (b.evs.all { it.isRest && it.articulations.isEmpty() && it.dynamic == null && it.text == null }) emptyList() else fit(b.evs, maxOf(cap, measures[mi].length ?: 0), mi) }
+                        .filter { it.isNotEmpty() }
+                    if (vs.size > 4) warn += "Mais de quatro vozes no compasso ${mi + 1}"
+                    staves[s] += Bar(vs.take(4).ifEmpty { listOf(emptyList()) }, clefPending[s]); clefPending[s] = null
+                }
+            }
+            return Part(ids(), inst.id, name.ifBlank { inst.label }, staves.mapIndexed { i, b -> Staff(clef0[i] ?: inst.clefs.getOrElse(i) { inst.clefs[0] }, b, spans[i]) },
+                volume = ((def?.int("midi-instrument", "volume") ?: 80) / 100f).coerceIn(0f, 1f), pan = ((def?.int("midi-instrument", "pan") ?: 0) / 180f + .5f).coerceIn(0f, 1f))
+        }
+
+        private fun fit(evs: List<Event>, cap: Int, m: Int): List<Event> {
+            var t = 0
+            val out = evs.takeWhile { t += it.ticks; t <= cap }
+            if (out.size < evs.size) warn += "Compasso ${m + 1} tinha notas além da fórmula; o excesso foi cortado"
+            return out
+        }
+
+        private fun setTempo(m: Int, bpm: Double) { if (measures[m].bpm == null && bpm in 5.0..600.0) measures[m] = measures[m].copy(bpm = bpm) }
+
+        private fun barline(c: Element, m: Int) {
+            val rep = c.kid("repeat")?.getAttribute("direction")
+            var x = measures[m]
+            if (rep == "forward") x = x.copy(repeatStart = true)
+            if (rep == "backward") x = x.copy(repeatEnd = true)
+            c.kid("ending")?.let { e -> if (e.getAttribute("type") == "start") { volta = e.getAttribute("number").trim().takeWhile { it.isDigit() }.toIntOrNull() }; if (volta != null) x = x.copy(volta = volta); if (e.getAttribute("type") != "start") volta = null }
+            if (rep == null) when (c.str("bar-style")) { "light-heavy" -> x = x.copy(barline = Barline.FINAL); "light-light" -> x = x.copy(barline = Barline.DOUBLE) }
+            measures[m] = x
+        }
+        private var volta: Int? = null
+
+        private fun ticks(e: Element, div: Int) = Math.round((e.str("duration")?.toDoubleOrNull() ?: 0.0) * TPQ / div).toInt()
+
+        private fun pitch(c: Element, inst: Instrument, shift: Int, m: Int): Pitch? {
+            c.kid("unpitched")?.let { u -> return Pitch("CDEFGAB".indexOf(u.str("display-step") ?: "B").coerceAtLeast(0), u.int("display-octave") ?: 4) }
+            val p = c.kid("pitch") ?: return null
+            val r = Pitch("CDEFGAB".indexOf(p.str("step") ?: "C").coerceAtLeast(0), p.int("octave") ?: 4, (p.int("alter") ?: 0).coerceIn(-2, 2))
+            return if (shift == 0) r else Pitch.ofMidi(r.midi + shift)
+        }
+
+        private fun clef(sign: String?, line: Int?, oct: Int): Clef? = when (sign) {
+            "G" -> if (oct == -1) Clef.TREBLE_8VB else if (oct == 0) Clef.TREBLE else null
+            "F" -> if (oct == 0 || oct == -1) Clef.BASS else null
+            "C" -> if (line == 4) Clef.TENOR else if (line == 3 || line == null) Clef.ALTO else null
+            "percussion" -> Clef.PERCUSSION
+            else -> null
+        }
+
+        private fun pick(name: String, iname: String, prog: Int, semis: Int, staves: Int, perc: Boolean): Instrument {
+            if (perc) return Instrument.byId("drums")
+            val all = Instrument.all.filter { !it.drums }
+            val clean = name.replace(Regex(" \\d+$"), "")
+            return all.firstOrNull { (it.label == iname || it.label == clean) && it.semis == semis }
+                ?: all.filter { it.semis == semis }.minByOrNull { Math.abs(it.program - prog) * 4 + if (it.clefs.size == staves) 0 else 1 }?.takeIf { Math.abs(it.program - prog) <= 3 }
+                ?: all.minBy { Math.abs(it.program - prog) * 4 + if (it.clefs.size == staves) 0 else 1 }
+        }
+    }
+}

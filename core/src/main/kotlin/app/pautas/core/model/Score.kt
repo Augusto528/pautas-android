@@ -1,0 +1,243 @@
+package app.pautas.core.model
+
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.Transient
+
+/** Ticks por semínima. Divisível por 2^5·3²·5·7: fusas de tercina, quintina e septina são exatas. */
+const val TPQ = 10080
+
+@Serializable
+enum class Base(val ticks: Int, val flags: Int, val xml: String) {
+    WHOLE(TPQ * 4, 0, "whole"), HALF(TPQ * 2, 0, "half"), QUARTER(TPQ, 0, "quarter"),
+    EIGHTH(TPQ / 2, 1, "eighth"), N16(TPQ / 4, 2, "16th"), N32(TPQ / 8, 3, "32nd"), N64(TPQ / 16, 4, "64th");
+
+    val shorter get() = entries.getOrNull(ordinal + 1)
+}
+
+/** [actual] figuras no tempo de [normal]; [id] agrupa os eventos da mesma quiáltera. */
+@Serializable
+data class Tuplet(val actual: Int, val normal: Int, val id: Long)
+
+@Serializable
+data class Duration(val base: Base, val dots: Int = 0, val tuplet: Tuplet? = null) {
+    val ticks: Int
+        get() {
+            val t = base.ticks * 2 - (base.ticks shr dots)
+            return if (tuplet == null) t else t * tuplet.normal / tuplet.actual
+        }
+
+    companion object {
+        private val plain = Base.entries.flatMap { b -> listOf(Duration(b, 1), Duration(b)) }.sortedByDescending { it.ticks }
+
+        /** Decompõe [ticks] em figuras simples ou pontuadas; o resto menor que uma semifusa é descartado. */
+        fun split(ticks: Int): List<Duration> {
+            var left = ticks
+            return buildList {
+                for (d in plain) while (left >= d.ticks) { add(d); left -= d.ticks }
+            }
+        }
+    }
+}
+
+/** Altura escrita. [step]: 0 = Dó … 6 = Si. */
+@Serializable
+data class Pitch(val step: Int, val octave: Int, val alter: Int = 0) : Comparable<Pitch> {
+    val diatonic get() = octave * 7 + step
+    val midi get() = (octave + 1) * 12 + SEMIS[step] + alter
+    override fun compareTo(other: Pitch) = compareValuesBy(this, other, { it.diatonic }, { it.alter })
+
+    companion object {
+        val SEMIS = intArrayOf(0, 2, 4, 5, 7, 9, 11)
+        fun ofDiatonic(d: Int, alter: Int = 0) = Pitch(d.mod(7), d.floorDiv(7), alter)
+
+        /** Grafia mais simples de uma nota MIDI na armadura [key]. */
+        fun ofMidi(midi: Int, key: Int = 0): Pitch {
+            val pc = midi.mod(12)
+            val s = SEMIS.indexOf(pc)
+            if (s >= 0 && keyAlter(s, key) == 0) return Pitch(s, midi / 12 - 1)
+            for (st in 0..6) {
+                val a = keyAlter(st, key)
+                if (a != 0 && (SEMIS[st] + a).mod(12) == pc) return Pitch(st, (midi - a) / 12 - 1, a)
+            }
+            if (s >= 0) return Pitch(s, midi / 12 - 1)
+            val a = if (key < 0) -1 else 1
+            return Pitch(SEMIS.indexOf((pc - a).mod(12)), (midi - a) / 12 - 1, a)
+        }
+    }
+}
+
+/** Alteração que a armadura [key] (quintas; negativo = bemóis) impõe ao grau [step]. */
+fun keyAlter(step: Int, key: Int): Int {
+    val sharpOrder = intArrayOf(3, 0, 4, 1, 5, 2, 6).indexOf(step)
+    return if (key > 0 && sharpOrder < key) 1 else if (key < 0 && 6 - sharpOrder < -key) -1 else 0
+}
+
+/** [tie]: ligada à mesma altura do evento seguinte. */
+@Serializable
+data class Note(val pitch: Pitch, val tie: Boolean = false)
+
+@Serializable
+enum class Articulation(val xml: String) {
+    STACCATO("staccato"), TENUTO("tenuto"), ACCENT("accent"), MARCATO("strong-accent"), STACCATISSIMO("staccatissimo"),
+    FERMATA("fermata"), TRILL("trill-mark"),
+}
+
+@Serializable
+enum class Dynamic(val velocity: Int) {
+    PPP(22), PP(34), P(48), MP(62), MF(76), F(92), FF(108), FFF(122), SF(112), SFZ(116), FP(96);
+
+    val xml get() = name.lowercase()
+}
+
+/** Nota, acorde ou (sem [notes]) pausa. */
+@Serializable
+data class Event(
+    val id: Long,
+    val dur: Duration,
+    val notes: List<Note> = emptyList(),
+    val articulations: Set<Articulation> = emptySet(),
+    val dynamic: Dynamic? = null,
+    val text: String? = null,
+) {
+    val isRest get() = notes.isEmpty()
+    val ticks get() = dur.ticks
+}
+
+@Serializable
+enum class Clef(val line: Int, val diatonic: Int, val xmlSign: String, val octave: Int = 0) {
+    /** [line]: linha da pauta (1 = inferior) onde fica a altura [diatonic]. */
+    TREBLE(2, 32, "G"), BASS(4, 24, "F"), ALTO(3, 28, "C"), TENOR(4, 28, "C"),
+    TREBLE_8VB(2, 25, "G", -1), PERCUSSION(2, 32, "percussion");
+
+    /** Altura diatônica da linha superior. */
+    val top get() = diatonic + (5 - line) * 2
+}
+
+@Serializable
+enum class SpanType { SLUR, CRESCENDO, DIMINUENDO }
+
+/** Ligadura de expressão ou garfo de dinâmica entre dois eventos da mesma pauta. */
+@Serializable
+data class Span(val type: SpanType, val start: Long, val end: Long)
+
+@Serializable
+data class TimeSig(val beats: Int, val unit: Int, val symbol: Boolean = false) {
+    val ticks get() = TPQ * 4 / unit * beats
+    val compound get() = unit >= 8 && beats % 3 == 0 && beats > 3
+
+    /** Duração de um tempo (pulso) para barras de ligação e metrônomo. */
+    val beat get() = when {
+        compound || (unit == 8 && beats == 3) -> TPQ * 4 / unit * 3
+        unit == 2 -> TPQ * 2
+        else -> TPQ
+    }
+}
+
+@Serializable
+enum class Barline { NORMAL, DOUBLE, FINAL }
+
+/** Informações de compasso comuns a todas as pautas. `null` = igual ao compasso anterior. */
+@Serializable
+data class Measure(
+    val time: TimeSig? = null,
+    /** Armadura em som real (quintas). */
+    val key: Int? = null,
+    /** Semínimas por minuto. */
+    val bpm: Double? = null,
+    val tempoText: String? = null,
+    val repeatStart: Boolean = false,
+    val repeatEnd: Boolean = false,
+    val volta: Int? = null,
+    val barline: Barline = Barline.NORMAL,
+    /** Duração real quando difere da fórmula (anacruse). */
+    val length: Int? = null,
+)
+
+/** Conteúdo de um compasso em uma pauta. As vozes podem estar incompletas: o que falta soa como pausa. */
+@Serializable
+data class Bar(val voices: List<List<Event>> = listOf(emptyList()), val clef: Clef? = null) {
+    val isEmpty get() = voices.all { it.isEmpty() }
+}
+
+@Serializable
+data class Staff(val clef: Clef, val bars: List<Bar>, val spans: List<Span> = emptyList()) {
+    /** Clave vigente no início de cada compasso. */
+    @Transient
+    val clefs: List<Clef> = bars.runningFold(clef) { c, b -> b.clef ?: c }.drop(1)
+}
+
+@Serializable
+data class Part(
+    val id: Long,
+    val instrument: String,
+    val name: String,
+    val staves: List<Staff>,
+    val volume: Float = 0.8f,
+    val pan: Float = 0.5f,
+    val mute: Boolean = false,
+    val solo: Boolean = false,
+) {
+    val inst get() = Instrument.byId(instrument)
+}
+
+@Serializable
+data class Score(
+    val title: String = "",
+    val composer: String = "",
+    val measures: List<Measure>,
+    val parts: List<Part>,
+    /** Altura de um espaço da pauta impressa, em mm. */
+    val spaceMm: Float = 1.75f,
+    val landscape: Boolean = false,
+    val version: Int = 1,
+) {
+    @Transient
+    val times: List<TimeSig> = measures.runningFold(TimeSig(4, 4)) { t, m -> m.time ?: t }.drop(1)
+
+    @Transient
+    val keys: List<Int> = measures.runningFold(0) { k, m -> m.key ?: k }.drop(1)
+
+    /** Capacidade do compasso em ticks. */
+    fun capacity(m: Int) = measures[m].length ?: times[m].ticks
+
+    fun writtenKey(part: Part, m: Int) = part.inst.writtenKey(keys[m])
+}
+
+/** Endereço de um evento. */
+data class Loc(val part: Int, val staff: Int, val measure: Int, val voice: Int, val index: Int)
+
+fun Score.bar(p: Int, s: Int, m: Int) = parts[p].staves[s].bars[m]
+fun Score.voice(l: Loc): List<Event> = bar(l.part, l.staff, l.measure).voices.getOrElse(l.voice) { emptyList() }
+fun Score.event(l: Loc): Event = voice(l)[l.index]
+
+/** Todos os eventos com seus endereços, em ordem de pauta, compasso e voz. */
+fun Score.locate(): Sequence<Pair<Loc, Event>> = sequence {
+    parts.forEachIndexed { p, part ->
+        part.staves.forEachIndexed { s, st ->
+            st.bars.forEachIndexed { m, b ->
+                b.voices.forEachIndexed { v, evs -> evs.forEachIndexed { i, e -> yield(Loc(p, s, m, v, i) to e) } }
+            }
+        }
+    }
+}
+
+/** Completa com pausas as vozes incompletas (usado ao exportar). Compassos vazios continuam vazios. */
+fun Score.completed(newId: () -> Long): Score = copy(parts = parts.map { part ->
+    part.copy(staves = part.staves.map { st ->
+        st.copy(bars = st.bars.mapIndexed { m, b ->
+            if (b.isEmpty) b else b.copy(voices = b.voices.map { v ->
+                if (v.isEmpty()) v else v + restsAt(v.sumOf { it.ticks }, capacity(m), newId)
+            })
+        })
+    })
+})
+
+/** Pausas de [from] até [to], das menores para as maiores, como se escreve depois de notas. */
+fun restsAt(from: Int, to: Int, newId: () -> Long): List<Event> {
+    val durs = Base.entries.map { Duration(it) } + Base.entries.map { Duration(it, 1) }
+    durs.firstOrNull { it.ticks == to - from }?.let { return listOf(Event(newId(), it)) }
+    var left = to - from
+    val out = mutableListOf<Event>()
+    for (b in Base.entries) while (left >= b.ticks) { out += Event(newId(), Duration(b)); left -= b.ticks }
+    return out.reversed()
+}

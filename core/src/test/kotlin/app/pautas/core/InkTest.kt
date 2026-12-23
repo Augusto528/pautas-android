@@ -1,0 +1,79 @@
+package app.pautas.core
+
+import app.pautas.core.edit.Edits
+import app.pautas.core.layout.*
+import app.pautas.core.model.*
+import app.pautas.core.recognition.*
+import kotlin.math.PI
+import kotlin.math.cos
+import kotlin.math.sin
+import kotlin.test.*
+
+/** Traços sintéticos simples; a avaliação com escrita real está em [HomusEval]. */
+class InkTest {
+    private val ids = Ids(); private val ed = Edits(ids)
+    private var s = ed.newScore("", "", listOf("violin", "viola"), bars = 3)
+    private var l = Engraver(s).layout()
+    private val y get() = l.systems[0].staves[0].y
+    private fun x(m: Int) = l.systems[0].measures[m].contentX + 1
+
+    private fun path(vararg p: Pair<Float, Float>): Stroke {
+        val xs = mutableListOf<Float>(); val ys = mutableListOf<Float>()
+        p.toList().zipWithNext { a, b -> for (i in 0 until 8) { xs += a.first + (b.first - a.first) * i / 8; ys += a.second + (b.second - a.second) * i / 8 } }
+        return Stroke((xs + p.last().first).toFloatArray(), (ys + p.last().second).toFloatArray())
+    }
+    private fun ring(cx: Float, cy: Float, rx: Float, ry: Float, turns: Float = 1f) = (turns * 24).toInt().let { n ->
+        Stroke(FloatArray(n + 1) { cx + rx * (if (turns > 1) .4f + .6f * (it % 7) / 6 else 1f) * cos(it * PI / 12).toFloat() }, FloatArray(n + 1) { cy + ry * (if (turns > 1) .4f + .6f * (it % 5) / 4 else 1f) * sin(it * PI / 12).toFloat() }) }
+    private fun head(x: Float, y: Float) = ring(x, y, .65f, .45f, 3f)
+    private fun quarter(x: Float, y: Float) = listOf(head(x, y), path(x + .6f to y - .1f, x + .65f to y - 3.4f))
+    private fun half(x: Float, y: Float) = listOf(ring(x, y, .65f, .45f), path(x + .65f to y, x + .68f to y - 3.4f))
+
+    private fun write(vararg st: List<Stroke>): InkResult = InkInterpreter(ed, ids).apply(s, l, 0, st.toList().flatten()).also { s = it.score; l = Engraver(s).layout() }
+    private fun show(m: Int, p: Int = 0) = s.bar(p, 0, m).voices[0].joinToString(" ") { e -> (if (e.isRest) "r" else e.notes.joinToString("+") { n -> "cdefgab"[n.pitch.step] + (when (n.pitch.alter) { 1 -> "#"; -1 -> "b"; else -> "" }) + n.pitch.octave + if (n.tie) "~" else "" }) + ":" + e.dur.base.name + ".".repeat(e.dur.dots) }
+    private fun pos(m: Int, i: Int) = l.events[s.bar(0, 0, m).voices[0][i].id]!!
+
+    @Test fun `notas viram figuras na altura escrita e na pauta certa`() {
+        val a = x(0); val r = write(quarter(a, y + 3), half(a + 3.5f, y + 2.5f), quarter(a + 7, y + 1.5f))
+        assertNull(r.message, r.labels.toString()); assertEquals("g4:QUARTER a4:HALF c5:QUARTER", show(0))
+        write(quarter(x(1), l.systems[0].staves[1].y + 2)); assertEquals("c4:QUARTER", show(1, 1))
+    }
+
+    @Test fun `compasso cheio recusa e devolve o traco`() {
+        s = s.fill(0, 0, listOf("c5:w"), ids); l = Engraver(s).layout()
+        val r = write(quarter(l.systems[0].measures[0].x1 - 2.2f, y + 2))
+        assertEquals(listOf(0, 1), r.rejected); assertEquals("c5:WHOLE", show(0)); assertTrue(r.message!!.contains("Não cabe"))
+    }
+
+    @Test fun `acorde, ponto, acidente e colcheias ligadas sobre notas existentes`() {
+        s = s.fill(0, 0, listOf("g4:q a4:q b4:h"), ids); l = Engraver(s).layout()
+        val n = pos(0, 0)
+        write(listOf(head(n.x + .6f, y + 2))); assertEquals("g4+b4:QUARTER a4:QUARTER b4:HALF", show(0))
+        val a = pos(0, 0); val b = pos(0, 1)
+        write(listOf(path(a.stemX!! to a.tipY, b.stemX!! to b.tipY))); assertEquals("g4+b4:EIGHTH r:EIGHTH a4:EIGHTH r:EIGHTH b4:HALF", show(0))
+        val c = pos(0, 4)
+        s = ed.delete(s, setOf(pos(0, 3).id)); l = Engraver(s).layout()
+        val q = pos(0, 0)
+        val sharp = q.x - 1.9f
+        val r = write(listOf(path(sharp + .3f to y + 1.6f, sharp + .3f to y + 4.4f), path(sharp + .9f to y + 1.6f, sharp + .9f to y + 4.4f), path(sharp - .1f to y + 2.7f, sharp + 1.3f to y + 2.4f), path(sharp - .1f to y + 3.7f, sharp + 1.3f to y + 3.4f)))
+        assertTrue(show(0).startsWith("g#4+b4"), r.labels.toString()); assertNotNull(c)
+    }
+
+    @Test fun `ligadura de valor e de expressao`() {
+        s = s.fill(0, 0, listOf("a4:q a4:q c5:h"), ids); l = Engraver(s).layout()
+        fun arc(a: EventPos, b: EventPos) = listOf(Stroke(FloatArray(20) { a.x + .6f + (b.x - a.x) * it / 19 }, FloatArray(20) { y + 5.2f + 1.1f * sin(it * PI / 19).toFloat() }))
+        write(arc(pos(0, 0), pos(0, 1))); assertEquals("a4~:QUARTER a4:QUARTER c5:HALF", show(0))
+        write(arc(pos(0, 0), pos(0, 2))); assertEquals(SpanType.SLUR, s.parts[0].staves[0].spans.single().type)
+    }
+
+    @Test fun `dinamica, garfo, barra e rabisco`() {
+        s = s.fill(0, 0, listOf("a4:q b4:q c5:h"), ids); l = Engraver(s).layout()
+        val a = pos(0, 0); val c = pos(0, 2)
+        val f = write(listOf(path(a.x to y + 7.5f, a.x + .3f to y + 5f), Stroke(FloatArray(14) { a.x + .75f - .5f * cos(it * PI / 13).toFloat() * (if (it > 11) .3f else 1f) }, FloatArray(14) { y + 5.7f - .6f * sin(it * PI / 9).toFloat() })))
+        assertEquals(Dynamic.P, s.bar(0, 0, 0).voices[0][0].dynamic, f.labels.toString())
+        write(listOf(path(c.x to y + 6, a.x + 2 to y + 6.6f, c.x to y + 7.2f))); assertEquals(SpanType.CRESCENDO, s.parts[0].staves[0].spans.single().type)
+        val e = l.systems[0].measures[2].x1 - 3
+        write(listOf(path(e to y, e to y + 4))); assertEquals(4, s.measures.size)
+        val p = pos(0, 1)
+        write(listOf(path(*Array(9) { (p.x + if (it % 2 == 0) -.8f else 2f) to p.heads[0].y - .4f + it * .1f }))); assertEquals("a4:QUARTER r:QUARTER c5:HALF", show(0))
+    }
+}
