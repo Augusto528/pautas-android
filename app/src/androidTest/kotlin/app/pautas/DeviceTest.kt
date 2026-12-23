@@ -114,7 +114,7 @@ class DeviceTest {
         }
         // toque de verdade na clave abre a tela dela
         val k = view.width / 124f; val at = IntArray(2); rule.runOnUiThread { view.getLocationOnScreen(at) }; val c = l.clefs[0]
-        SystemClock.sleep(1000)     // a janela anterior termina de sair
+        rule.waitForIdle(); SystemClock.sleep(500)     // sem isto a janela anterior continua aberta: o relógio do Compose só anda quando o teste espera
         sh("input tap ${(at[0] + (c.x + 1.2f + 2) * k).toInt()} ${(at[1] + (y + 2 + 2) * k).toInt()}")
         fun opened() = rule.waitUntil(10000) { rule.onAllNodesWithText("Clave de fá").fetchSemanticsNodes().isNotEmpty() }
         try { opened() } catch (e: Throwable) { sh("screencap -p $OUT/9-clave-falhou.png"); throw e }
