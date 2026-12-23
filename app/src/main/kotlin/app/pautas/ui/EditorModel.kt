@@ -167,7 +167,7 @@ class EditorModel(context: Context, private val library: Library, val id: String
     var clefSpot by mutableStateOf<ClefSpot?>(null)
 
     /** Toque numa clave abre a tela dela. */
-    private fun openClef(page: Int, x: Float, y: Float): Boolean {
+    fun openClef(page: Int, x: Float, y: Float): Boolean {
         val d = doc?.takeIf { it.score === score } ?: return false
         val c = d.layout.clefHit(page, x, y) ?: return false
         if (d.score.parts[c.part].inst.drums) messages.trySend("A pauta de percussão usa só a clave de percussão") else clefSpot = ClefSpot(c.part, c.staff, c.measure, c.tick)

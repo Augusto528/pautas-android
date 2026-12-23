@@ -95,6 +95,9 @@ class AppTest {
         until(20000) { rule.waitForIdle(); true }
         (view.width / (120f + 4)).let { k -> val c = l.clefs[0]; val at = (c.x + 1.2f + 2) * k to (y + 2 + 2) * k; SystemClock.sleep(400); stylus(view, listOf(at, at), MotionEvent.TOOL_TYPE_FINGER) }
         until(20000) { rule.onAllNodesWithText("Clave de dó").fetchSemanticsNodes().isNotEmpty() }
+        rule.onNodeWithText("Fechar").performClick()
+        (view.width / 124f).let { k -> val c = l.clefs[0]; val at = (c.x + 3.2f) * k to (y + 4) * k; stylus(view, listOf(at, at)) }     // com a caneta também
+        until(20000) { rule.onAllNodesWithText("Clave de dó").fetchSemanticsNodes().isNotEmpty() }
         rule.onNodeWithText("Clave de dó").performClick()
         rule.onNodeWithContentDescription("Clave de dó na linha 3").performTouchInput { click(androidx.compose.ui.geometry.Offset(width * .8f, height / 11f * 7.5f)) }
         shot("5-clave")

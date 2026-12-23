@@ -52,6 +52,9 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: tablet, path: tablet }
+      # também no log, para quem não consegue baixar o artefato
+      - if: always()
+        run: for f in $(find tablet -name '9-*.png'); do echo "IMG $f"; base64 -w 4000 $f | sed 's/^/B64 /'; done
   # Publica a versão de app/build.gradle.kts quando ela ainda não existe em Releases. Só age depois que o dono do
   # repositório cadastra os segredos PAUTAS_KEYSTORE_B64 e PAUTAS_KEYSTORE_PASSWORD.
   publicar:

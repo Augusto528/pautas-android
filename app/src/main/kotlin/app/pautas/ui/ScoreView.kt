@@ -308,7 +308,8 @@ class ScoreView(context: Context, private val model: EditorModel) : FrameLayout(
         lastPen = e.eventTime
         val tap = abs(a.x - p.x) + abs(a.y - p.y) < .6f
         when (mode) {
-            Tool.PEN -> {
+            // toque da caneta em cima de uma clave, sem nada por reconhecer: é para mudá-la, não um ponto
+            Tool.PEN -> if (tap && model.pending.isEmpty() && xs.max() - xs.min() < .6f && ys.max() - ys.min() < .6f && model.openClef(p.page, p.x, p.y)) return cancelPen(e) else {
                 add(e.getX(i), e.getY(i))
                 stroke?.let { wet?.finishStroke(e, penId, it) }
                 model.penEnd(PageStroke(a.page, Stroke(xs.toFloatArray(), ys.toFloatArray())))
