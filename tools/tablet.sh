@@ -4,6 +4,8 @@ set -euo pipefail
 mkdir -p tablet
 trap 'adb logcat -d > tablet/logcat.txt || true; adb pull /sdcard/Download/pautas tablet/ || true' EXIT
 adb shell settings put secure immersive_mode_confirmations confirmed
+# avisos de travamento de OUTROS apps do emulador cobriam a tela; os do nosso são procurados no log, no fim
+adb shell settings put global hide_error_dialogs 1
 adb logcat -c
 
 ./gradlew :app:connectedDebugAndroidTest --console=plain || {
@@ -46,4 +48,4 @@ tap "Tocar"; sleep 3
 adb exec-out screencap -p > tablet/release.png
 tap "Pausar"
 adb shell pidof app.pautas
-if adb logcat -d | grep -E 'FATAL EXCEPTION|Fatal signal'; then exit 1; fi
+if adb logcat -d | grep -E 'FATAL EXCEPTION|Fatal signal|ANR in app.pautas'; then exit 1; fi
