@@ -206,7 +206,7 @@ class ScoreView(context: Context, private val model: EditorModel) : FrameLayout(
         performClick()
         when (t) {
             Tool.INSERT -> model.insertAt(p.page, p.x, p.y)
-            Tool.ERASER -> model.hit(p.page, p.x, p.y)?.let { id -> model.edit { delete(it, setOf(id)) } }
+            Tool.ERASER -> model.hit(p.page, p.x, p.y)?.let { id -> model.edit { delete(it, setOf(id)) } } ?: model.eraseClef(p.page, p.x, p.y)
             else -> model.tap(p.page, p.x, p.y)
         }
     }
@@ -308,7 +308,8 @@ class ScoreView(context: Context, private val model: EditorModel) : FrameLayout(
         lastPen = e.eventTime
         val tap = abs(a.x - p.x) + abs(a.y - p.y) < .6f
         when (mode) {
-            Tool.PEN -> {
+            // toque da caneta em cima de uma clave, sem nada por reconhecer: é para mudá-la, não um ponto
+            Tool.PEN -> if (tap && model.pending.isEmpty() && xs.max() - xs.min() < .6f && ys.max() - ys.min() < .6f && model.openClef(p.page, p.x, p.y)) return cancelPen(e) else {
                 add(e.getX(i), e.getY(i))
                 stroke?.let { wet?.finishStroke(e, penId, it) }
                 model.penEnd(PageStroke(a.page, Stroke(xs.toFloatArray(), ys.toFloatArray())))
@@ -321,7 +322,7 @@ class ScoreView(context: Context, private val model: EditorModel) : FrameLayout(
     }
 
     private fun erase(p: Pt) {
-        model.hit(p.page, p.x, p.y, .8f)?.let { erased += it }
+        model.hit(p.page, p.x, p.y, .8f)?.let { erased += it } ?: model.eraseClef(p.page, p.x, p.y)
         fun near(s: PageStroke) = s.page == p.page && s.stroke.xs.indices.any { abs(s.stroke.xs[it] - p.x) < .8f && abs(s.stroke.ys[it] - p.y) < .8f }
         model.rejected.removeAll(::near); model.pending.removeAll(::near)
     }

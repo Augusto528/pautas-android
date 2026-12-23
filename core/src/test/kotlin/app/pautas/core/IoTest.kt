@@ -18,7 +18,7 @@ class IoTest {
     private fun Score.essence() = parts.map { p ->
         p.instrument to p.staves.map { st ->
             val at = st.bars.flatMapIndexed { m, b -> b.voices.flatMapIndexed { v, evs -> evs.mapIndexed { i, e -> e.id to Triple(m, v, i) } } }.toMap()
-            Triple(st.clefs, st.bars.map { b -> b.voices.filter { it.isNotEmpty() }.map { v -> v.map { e ->
+            Triple(st.clefs to st.bars.map { it.changes }, st.bars.map { b -> b.voices.filter { it.isNotEmpty() }.map { v -> v.map { e ->
                 listOf(e.dur.base, e.dur.dots, e.dur.tuplet?.let { it.actual to it.normal }, e.notes, e.articulations, e.dynamic, e.text) } } },
                 st.spans.map { Triple(it.type, at[it.start], at[it.end]) })
         }

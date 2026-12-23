@@ -2,24 +2,37 @@ package app.pautas.ui
 
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
+import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import app.pautas.core.edit.Edits
 import app.pautas.core.io.Library
 import app.pautas.core.io.Version
+import app.pautas.core.layout.Glyph
+import app.pautas.core.layout.Line
+import app.pautas.core.layout.Smufl
+import app.pautas.core.layout.Text as ScoreText
 import app.pautas.core.model.*
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -27,6 +40,7 @@ import kotlinx.coroutines.withContext
 import java.text.DateFormat
 import java.util.Date
 import kotlin.math.abs
+import kotlin.math.roundToInt
 
 @Composable
 private fun Panel(title: String, onClose: () -> Unit, confirm: String = "Fechar", onConfirm: () -> Unit = onClose, dismiss: Boolean = false, enabled: Boolean = true, scroll: Boolean = true, body: @Composable ColumnScope.() -> Unit) = AlertDialog(
@@ -62,7 +76,6 @@ private val KEYS = (-7..7).map { k ->
 }
 private val TIMES = listOf(TimeSig(4, 4), TimeSig(4, 4, true), TimeSig(2, 2, true), TimeSig(2, 4), TimeSig(3, 4), TimeSig(5, 4), TimeSig(6, 4), TimeSig(7, 4), TimeSig(3, 2), TimeSig(4, 2),
     TimeSig(3, 8), TimeSig(5, 8), TimeSig(6, 8), TimeSig(7, 8), TimeSig(9, 8), TimeSig(12, 8)).map { it to "${it.beats}/${it.unit}" + if (!it.symbol) "" else if (it.unit == 4) " (C)" else " (C cortado)" }
-private val CLEFS = listOf(Clef.TREBLE to "Sol", Clef.BASS to "Fá", Clef.ALTO to "Dó na 3ª linha", Clef.TENOR to "Dó na 4ª linha", Clef.TREBLE_8VB to "Sol, oitava abaixo")
 
 /** Campo de andamento: só aplica valores utilizáveis. */
 @Composable
@@ -133,7 +146,11 @@ fun MeasureDialog(m: EditorModel, s: Score, at: Spot, onClose: () -> Unit) {
             Choice("Fórmula a partir daqui", s.times[i], TIMES, Modifier.weight(1f)) { t -> m.edit { setTime(it, i, t) } }
             Choice("Armadura (som real)", s.keys[i], KEYS, Modifier.weight(1f)) { k -> m.edit { setKey(it, i, k) } }
         }
-        if (!s.parts[at.part].inst.drums) Choice("Clave de ${s.parts[at.part].name}", s.parts[at.part].staves[at.staff].clefs[i], CLEFS, Modifier.fillMaxWidth()) { c -> m.edit { setClef(it, at.part, at.staff, i, c) } }
+        if (!s.parts[at.part].inst.drums) OutlinedButton({
+            // com uma nota escolhida neste compasso, a clave entra antes dela
+            val sel = s.locate().firstOrNull { (l, e) -> e.id in m.selection && l.part == at.part && l.staff == at.staff && l.measure == i }?.first
+            onClose(); m.clefSpot = ClefSpot(at.part, at.staff, i, sel?.let { l -> s.voice(l).take(l.index).sumOf { it.ticks } } ?: 0)
+        }, Modifier.fillMaxWidth()) { Text("Clave de ${s.parts[at.part].name}") }
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             BpmField(ms.bpm, Modifier.weight(1f)) { b -> if (b != null || i > 0) change { it.copy(bpm = b) } }
             OutlinedTextField(tempo, { t -> tempo = t; change { it.copy(tempoText = t.trim().ifEmpty { null }) } }, Modifier.weight(1f), label = { Text("Andamento (texto)") }, placeholder = { Text("Allegro") }, singleLine = true)
@@ -150,6 +167,54 @@ fun MeasureDialog(m: EditorModel, s: Score, at: Spot, onClose: () -> Unit) {
             OutlinedButton({ m.edit { addMeasures(it, it.measures.size, 8) } }) { Text("Mais 8 no fim") }
             OutlinedButton({ if (m.edit { deleteMeasures(it, i, i) }) onClose() }) { Text("Excluir compasso", color = MaterialTheme.colorScheme.error) }
         }
+    }
+}
+
+// -------------------------------------------------------------------- clave
+
+private val ORDINALS = listOf("1ª (de baixo)", "2ª", "3ª", "4ª", "5ª (de cima)")
+
+/** Troca o sinal, a linha da nota de referência, a oitava e o lugar da clave. Cada mudança já aparece na partitura e pode ser desfeita. */
+@Composable
+fun ClefDialog(m: EditorModel, s: Score, at: ClefSpot, onClose: () -> Unit) {
+    val st = s.parts.getOrNull(at.part)?.staves?.getOrNull(at.staff); if (st == null || at.measure >= s.measures.size || at.tick >= s.capacity(at.measure)) return onClose()
+    val i = at.measure; val clef = st.clefAt(i, at.tick); val bar = st.bars[i]
+    val own = if (at.tick > 0) bar.changes.any { it.tick == at.tick } else bar.clef != null || i == 0
+    fun put(c: Clef) = m.edit { setClef(it, at.part, at.staff, i, c, at.tick) }
+    val beat = s.times[i].beat
+    // cada tempo do compasso e o começo de cada figura
+    val places = (bar.voices.flatMap { v -> v.runningFold(0) { t, e -> t + e.ticks } } + (0 until s.capacity(i) step beat) + at.tick).distinct().filter { t -> t < s.capacity(i) && (t == at.tick || bar.changes.none { it.tick == t }) }.sorted()
+    fun name(t: Int) = if (t == 0) "Início do compasso" else (1 + t / beat.toDouble()).let { n -> "Antes do tempo " + if (n % 1 == 0.0) "${n.toInt()}" else "%.2f".format(java.util.Locale("pt", "BR"), n).trimEnd('0') }
+    Panel("Clave de ${s.parts[at.part].name}, compasso ${i + 1}", onClose) {
+        ClefPreview(clef, Modifier.fillMaxWidth().height(170.dp)) { l -> if (l != clef.line) put(clef.copy(line = l)) }
+        Text("A nota ${clef.sign.label} fica na linha marcada. Toque em outra linha para mudá-la.", style = MaterialTheme.typography.bodySmall)
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            for (g in listOf(Sign.G, Sign.F, Sign.C)) FilterChip(clef.sign == g, { if (clef.sign != g) put(Clef(g)) }, { Text("Clave de ${g.label.lowercase()}") })
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Choice("Linha da nota ${clef.sign.label}", clef.line, (5 downTo 1).map { it to ORDINALS[it - 1] }, Modifier.weight(1f)) { put(clef.copy(line = it)) }
+            Choice("Oitava", clef.octave, listOf(0 to "Como escrito", -1 to "Oitava abaixo (8)") + if (clef.sign == Sign.C) emptyList() else listOf(1 to "Oitava acima (8)"), Modifier.weight(1f)) { put(clef.copy(octave = it)) }
+        }
+        if (i > 0 || at.tick > 0 || !own) Choice("Lugar no compasso", at.tick, places.map { it to name(it) }, Modifier.fillMaxWidth()) { t ->
+            if (t != at.tick && m.edit { q -> setClef(if (own) removeClef(q, at.part, at.staff, i, at.tick) else q, at.part, at.staff, i, clef, t) }) m.clefSpot = at.copy(tick = t)
+        } else OutlinedButton({ m.clefSpot = at.copy(tick = places.firstOrNull { it > 0 } ?: 0) }, enabled = places.size > 1) { Text("Nova clave no meio deste compasso") }
+        Text(if (own) "Vale daqui até a próxima clave da pauta. As notas já escritas mantêm o som e mudam de posição." else "Aqui ainda vale a clave anterior. Ao mudar algo acima, uma clave nova entra neste ponto.", style = MaterialTheme.typography.bodySmall)
+        if (own && (i > 0 || at.tick > 0)) OutlinedButton({ if (m.edit { removeClef(it, at.part, at.staff, i, at.tick) }) onClose() }) { Text("Retirar esta clave", color = MaterialTheme.colorScheme.error) }
+    }
+}
+
+/** Pauta com a clave e a sua nota de referência; tocar numa linha a escolhe. */
+@Composable
+private fun ClefPreview(clef: Clef, modifier: Modifier, onLine: (Int) -> Unit) {
+    val context = LocalContext.current; val painter = remember { PagePainter(context) }; val pick by rememberUpdatedState(onLine)
+    Canvas(modifier.background(androidx.compose.ui.graphics.Color.White, RoundedCornerShape(12.dp)).semantics { contentDescription = "Clave de ${clef.sign.label.lowercase()} na linha ${clef.line}" }
+        .pointerInput(Unit) { detectTapGestures { p -> val k = size.height / 11f; pick((5 - ((p.y / k) - 3.5f).roundToInt()).coerceIn(1, 5)) } }) {
+        val k = size.height / 11; val w = size.width / k; val y = 5f - clef.line
+        drawIntoCanvas { c -> c.nativeCanvas.run {
+            save(); scale(k, k); translate(0f, 3.5f)
+            painter.draw(this, (0..4).map { Line(1f, it.toFloat(), w - 1, it.toFloat(), .13f) } + Glyph(Smufl.clef(clef), 2f, y))
+            painter.draw(this, listOf(Line(1f, y, w - 1, y, .22f), Glyph(Smufl.HEAD_WHOLE, w / 2, y), ScoreText(clef.sign.label, w / 2 + 2.4f, y - .35f, 1.6f)), 0xFFC4512D.toInt()); restore()
+        } }
     }
 }
 

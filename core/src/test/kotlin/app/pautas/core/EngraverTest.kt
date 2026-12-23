@@ -25,4 +25,12 @@ class EngraverTest {
         println("200 compassos x ${s.parts.size} partes: $ms ms, ${l.pages.size} páginas")
         assertTrue(ms < 1500)
     }
+
+    @Test fun `armadura cabe na pauta em qualquer clave`() {
+        val ids = Ids(); val ed = Edits(ids)
+        fun ys(c: Clef, key: Int) = Engraver(ed.setClef(ed.newScore("", "", listOf("violin"), key = key, bars = 1), 0, 0, 0, c)).layout().let { l -> l.pages[0].prims.filterIsInstance<Glyph>().filter { it.cp == 0xE260 || it.cp == 0xE262 }.map { it.y - l.systems[0].staves[0].y } }
+        assertEquals(listOf(0f, 1.5f, -.5f, 1f, 2.5f, .5f, 2f), ys(Clef.TREBLE, 7)); assertEquals(listOf(2f, .5f, 2.5f, 1f, 3f, 1.5f, 3.5f), ys(Clef.TREBLE, -7))
+        assertEquals(listOf(1f, 2.5f, .5f), ys(Clef.BASS, 3)); assertEquals(listOf(2.5f, 1f, 3f), ys(Clef.ALTO, -3)); assertEquals(listOf(3f, 1f, 2.5f, .5f), ys(Clef.TENOR, 4))
+        for (g in listOf(Sign.G, Sign.F, Sign.C)) for (l in 1..5) for (k in listOf(7, -7)) assertTrue(ys(Clef(g, l), k).all { it in -1f..5f }, "$g$l $k ${ys(Clef(g, l), k)}")
+    }
 }

@@ -54,11 +54,11 @@ class AppTest {
     /** Traço de caneta em espaços de pauta, na página 0. */
     private fun pen(view: ScoreView, pts: List<Pair<Float, Float>>) = (view.width / (120f + 4)).let { k -> stylus(view, pts.map { (x, y) -> (x + 2) * k to (y + 2) * k }) }        // A4 com espaço de 1,75 mm = 120 espaços; mais as margens
 
-    private fun stylus(view: View, pts: List<Pair<Float, Float>>) = rule.runOnUiThread {
+    private fun stylus(view: View, pts: List<Pair<Float, Float>>, tool: Int = MotionEvent.TOOL_TYPE_STYLUS) = rule.runOnUiThread {
         val t0 = SystemClock.uptimeMillis()
         pts.forEachIndexed { i, (x, y) ->
             val act = if (i == 0) MotionEvent.ACTION_DOWN else if (i == pts.lastIndex) MotionEvent.ACTION_UP else MotionEvent.ACTION_MOVE
-            val pp = MotionEvent.PointerProperties().apply { id = 0; toolType = MotionEvent.TOOL_TYPE_STYLUS }
+            val pp = MotionEvent.PointerProperties().apply { id = 0; toolType = tool }
             val pc = MotionEvent.PointerCoords().apply { this.x = x; this.y = y; pressure = .5f; size = .1f }
             val e = MotionEvent.obtain(t0, t0 + i * 8, act, 1, arrayOf(pp), arrayOf(pc), 0, 0, 1f, 1f, 1, 0, InputDevice.SOURCE_STYLUS, 0)
             view.dispatchTouchEvent(e); e.recycle()
@@ -90,6 +90,25 @@ class AppTest {
         until(20000) { saved().bar(0, 0, 0).isEmpty }
         rule.onNodeWithContentDescription("Refazer").performClick()
         until(20000) { saved().bar(0, 0, 0).voices[0].size == 3 }
+        // toque com o dedo na clave: troca para dó na 1ª linha e, depois, uma nova clave no 3º tempo
+        fun clef() = saved().parts[0].staves[0]
+        until(20000) { rule.waitForIdle(); true }
+        (view.width / (120f + 4)).let { k -> val c = l.clefs[0]; val at = (c.x + 1.2f + 2) * k to (y + 2 + 2) * k; SystemClock.sleep(400); stylus(view, listOf(at, at), MotionEvent.TOOL_TYPE_FINGER) }
+        until(20000) { rule.onAllNodesWithText("Clave de dó").fetchSemanticsNodes().isNotEmpty() }
+        rule.onNodeWithText("Fechar").performClick()
+        (view.width / 124f).let { k -> val c = l.clefs[0]; val at = (c.x + 3.2f) * k to (y + 4) * k; stylus(view, listOf(at, at)) }     // com a caneta também
+        until(20000) { rule.onAllNodesWithText("Clave de dó").fetchSemanticsNodes().isNotEmpty() }
+        rule.onNodeWithText("Clave de dó").performClick()
+        rule.onNodeWithContentDescription("Clave de dó na linha 3").performTouchInput { click(androidx.compose.ui.geometry.Offset(width * .8f, height / 11f * 7.5f)) }
+        shot("5-clave")
+        until(20000) { clef().clef == Clef(Sign.C, 1) }
+        rule.onNodeWithText("Nova clave no meio deste compasso").performClick()
+        rule.onNodeWithText("Antes do tempo 2").performClick(); rule.onNodeWithText("Antes do tempo 3").performClick()
+        rule.onNodeWithText("Clave de fá").performClick()
+        shot("5-clave-no-meio")
+        until(20000) { clef().bars[0].changes == listOf(ClefChange(2 * TPQ, Clef.BASS)) }
+        assertEquals(listOf(67, 69, 72), saved().bar(0, 0, 0).voices[0].map { it.notes.single().pitch.midi })
+        rule.onNodeWithText("Fechar").performClick(); shot("5-clave-na-partitura")
         rule.onNodeWithContentDescription("Mais opções").performClick(); rule.onNodeWithText("Instrumentos e volumes").performClick(); shot("5-partes")
         rule.onNodeWithText("Fechar").performClick()
         rule.onNodeWithContentDescription("Voltar").performClick()

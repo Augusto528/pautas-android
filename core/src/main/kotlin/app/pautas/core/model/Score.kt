@@ -1,7 +1,13 @@
 package app.pautas.core.model
 
+import kotlinx.serialization.KSerializer
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.SerializationException
 import kotlinx.serialization.Transient
+import kotlinx.serialization.descriptors.PrimitiveKind
+import kotlinx.serialization.descriptors.PrimitiveSerialDescriptor
+import kotlinx.serialization.encoding.Decoder
+import kotlinx.serialization.encoding.Encoder
 
 /** Ticks por semínima. Divisível por 2^5·3²·5·7: fusas de tercina, quintina e septina são exatas. */
 const val TPQ = 10080
@@ -103,15 +109,38 @@ data class Event(
     val ticks get() = dur.ticks
 }
 
-@Serializable
-enum class Clef(val line: Int, val diatonic: Int, val xmlSign: String, val octave: Int = 0) {
-    /** [line]: linha da pauta (1 = inferior) onde fica a altura [diatonic]. */
-    TREBLE(2, 32, "G"), BASS(4, 24, "F"), ALTO(3, 28, "C"), TENOR(4, 28, "C"),
-    TREBLE_8VB(2, 25, "G", -1), PERCUSSION(2, 32, "percussion");
+enum class Sign(val label: String, val xml: String, internal val pitch: Int, val usual: Int) {
+    G("Sol", "G", 32, 2), F("Fá", "F", 24, 4), C("Dó", "C", 28, 3), PERCUSSION("Percussão", "percussion", 32, 2)
+}
+
+/** [line]: linha da pauta (1 = de baixo) onde fica a nota de referência do sinal. [octave]: -1 e 1 são as claves oitavadas (8 embaixo ou em cima). */
+@Serializable(ClefName::class)
+data class Clef(val sign: Sign, val line: Int = sign.usual, val octave: Int = 0) {
+    /** Altura diatônica da nota de referência. */
+    val diatonic get() = sign.pitch + 7 * octave
 
     /** Altura diatônica da linha superior. */
     val top get() = diatonic + (5 - line) * 2
+
+    companion object {
+        val TREBLE = Clef(Sign.G); val BASS = Clef(Sign.F); val ALTO = Clef(Sign.C); val TENOR = Clef(Sign.C, 4)
+        val TREBLE_8VB = Clef(Sign.G, octave = -1); val PERCUSSION = Clef(Sign.PERCUSSION)
+    }
 }
+
+/** As seis claves das primeiras versões continuam com o nome que tinham nos arquivos; as outras viram, por exemplo, "C1" ou "F4-1". */
+private object ClefName : KSerializer<Clef> {
+    private val old = mapOf("TREBLE" to Clef.TREBLE, "BASS" to Clef.BASS, "ALTO" to Clef.ALTO, "TENOR" to Clef.TENOR, "TREBLE_8VB" to Clef.TREBLE_8VB, "PERCUSSION" to Clef.PERCUSSION)
+    override val descriptor = PrimitiveSerialDescriptor("Clef", PrimitiveKind.STRING)
+    override fun serialize(encoder: Encoder, value: Clef) =
+        encoder.encodeString(old.entries.firstOrNull { it.value == value }?.key ?: "${value.sign}${value.line}${if (value.octave == 0) "" else "${value.octave}"}")
+    override fun deserialize(decoder: Decoder): Clef { val s = decoder.decodeString()
+        return old[s] ?: Regex("([GFC])([1-5])(-?1)?").matchEntire(s)?.destructured?.let { (g, l, o) -> Clef(Sign.valueOf(g), l.toInt(), o.toIntOrNull() ?: 0) } ?: throw SerializationException("Clave desconhecida: $s") }
+}
+
+/** Clave nova no meio do compasso, [tick] depois do início dele; vale até a próxima mudança, em todas as vozes da pauta. */
+@Serializable
+data class ClefChange(val tick: Int, val clef: Clef)
 
 @Serializable
 enum class SpanType { SLUR, CRESCENDO, DIMINUENDO }
@@ -155,7 +184,7 @@ data class Measure(
 
 /** Conteúdo de um compasso em uma pauta. As vozes podem estar incompletas: o que falta soa como pausa. */
 @Serializable
-data class Bar(val voices: List<List<Event>> = listOf(emptyList()), val clef: Clef? = null) {
+data class Bar(val voices: List<List<Event>> = listOf(emptyList()), /** Clave nova já no início. */ val clef: Clef? = null, /** Claves no meio, em ordem. */ val changes: List<ClefChange> = emptyList()) {
     val isEmpty get() = voices.all { it.isEmpty() }
 }
 
@@ -163,7 +192,10 @@ data class Bar(val voices: List<List<Event>> = listOf(emptyList()), val clef: Cl
 data class Staff(val clef: Clef, val bars: List<Bar>, val spans: List<Span> = emptyList()) {
     /** Clave vigente no início de cada compasso. */
     @Transient
-    val clefs: List<Clef> = bars.runningFold(clef) { c, b -> b.clef ?: c }.drop(1)
+    val clefs: List<Clef> = buildList { var c = clef; for (b in bars) { c = b.clef ?: c; add(c); c = b.changes.lastOrNull()?.clef ?: c } }
+
+    /** Clave vigente [tick] depois do início do compasso [m]. */
+    fun clefAt(m: Int, tick: Int): Clef = bars[m].changes.lastOrNull { it.tick <= tick }?.clef ?: clefs[m]
 }
 
 @Serializable

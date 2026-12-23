@@ -1,6 +1,8 @@
 package app.pautas.core.layout
 
+import app.pautas.core.model.Clef
 import app.pautas.core.model.Loc
+import app.pautas.core.model.Sign
 
 /** Primitivas de desenho em espaços de pauta, y para baixo. [ref] = id do evento (0 = nenhum). */
 sealed class Prim(val ref: Long) {
@@ -67,7 +69,16 @@ class MeasurePos(val index: Int, val x0: Float, val contentX: Float, val x1: Flo
 class StaffPos(val part: Int, val staff: Int, val y: Float)
 class SystemPos(val page: Int, val top: Float, val bottom: Float, val staves: List<StaffPos>, val measures: List<MeasurePos>)
 
-class Layout(val pages: List<Page>, val systems: List<SystemPos>, val events: Map<Long, EventPos>) {
+/** Clave desenhada; [tick] = 0 é a do início do compasso [measure], mesmo quando só repete a vigente no começo do sistema. */
+class ClefPos(val part: Int, val staff: Int, val measure: Int, val tick: Int, val clef: Clef, val page: Int, val x: Float, val staffY: Float, val scale: Float)
+
+class Layout(val pages: List<Page>, val systems: List<SystemPos>, val events: Map<Long, EventPos>, val clefs: List<ClefPos>) {
+    /** Clave que vale em [x] na pauta [sp] do sistema [sys]: a última desenhada à esquerda. */
+    fun clefAt(sys: SystemPos, sp: StaffPos, x: Float): Clef = clefs.filter { it.page == sys.page && it.staffY == sp.y && it.part == sp.part && it.staff == sp.staff }.let { l -> l.lastOrNull { it.x + it.scale * 1.3f <= x } ?: l.first() }.clef
+
+    /** Clave sob o ponto. */
+    fun clefHit(page: Int, x: Float, y: Float) = clefs.firstOrNull { it.page == page && x > it.x - .3f && x < it.x + 2.7f * it.scale + .3f && y > it.staffY - 1 && y < it.staffY + 5 }
+
     fun systemOf(measure: Int) = systems.firstOrNull { measure <= it.measures.last().index }
 
     /** Pauta mais próxima do ponto. */
@@ -86,14 +97,21 @@ object Smufl {
     fun accidental(alter: Int) = when (alter) { -2 -> 0xE264; -1 -> 0xE260; 0 -> 0xE261; 1 -> 0xE262; else -> 0xE263 }
     fun accidentalWidth(alter: Int) = when (alter) { -2 -> 1.65f; -1 -> .9f; 0 -> .67f; else -> 1f }
 
+    fun clef(c: Clef) = when (c.sign) {
+        Sign.G -> if (c.octave < 0) 0xE052 else if (c.octave > 0) 0xE053 else 0xE050
+        Sign.F -> if (c.octave < 0) 0xE064 else if (c.octave > 0) 0xE065 else 0xE062
+        Sign.C -> if (c.octave < 0) 0xE05D else 0xE05C
+        Sign.PERCUSSION -> 0xE069
+    }
+
     // Extensão vertical (tabela do Bravura) dos glifos que influem na distância entre pautas.
     fun above(cp: Int) = when (cp) {
-        0xE050, 0xE052 -> 4.4f; 0xE062 -> 1.05f; 0xE05C -> 2f; 0xE260, 0xE264 -> 1.76f; 0xE261, 0xE262 -> 1.4f
+        0xE050, 0xE052 -> 4.4f; 0xE053 -> 5.3f; 0xE062, 0xE064 -> 1.05f; 0xE065 -> 2f; 0xE05C, 0xE05D -> 2f; 0xE260, 0xE264 -> 1.76f; 0xE261, 0xE262 -> 1.4f
         0xE4E5 -> 1.5f; in 0xE240..0xE24F -> if (cp % 2 == 0) .1f else 3.2f; in 0xE520..0xE54F -> 1.1f; 0xE4C0 -> 1.4f; 0xE566 -> 1.6f
         else -> 1f
     }
     fun below(cp: Int) = when (cp) {
-        0xE050 -> 2.6f; 0xE052 -> 3.5f; 0xE062 -> 2.5f; 0xE05C -> 2f; 0xE260, 0xE264 -> .7f; 0xE261, 0xE262 -> 1.4f
+        0xE050, 0xE053 -> 2.6f; 0xE052 -> 3.5f; 0xE062, 0xE065 -> 2.5f; 0xE064 -> 3.5f; 0xE05C -> 2f; 0xE05D -> 3f; 0xE260, 0xE264 -> .7f; 0xE261, 0xE262 -> 1.4f
         0xE4E5 -> 1.5f; in 0xE240..0xE24F -> if (cp % 2 == 0) 3.2f else .1f; in 0xE520..0xE54F -> .6f
         else -> if (cp in 0xE4A0..0xE4C1) .1f else 1f
     }

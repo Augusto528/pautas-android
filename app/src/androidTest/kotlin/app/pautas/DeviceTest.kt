@@ -21,7 +21,12 @@ import app.pautas.audio.Player
 import app.pautas.core.Ids
 import app.pautas.core.io.Library
 import app.pautas.core.layout.Engraver
+import app.pautas.core.model.Clef
 import app.pautas.core.model.bar
+import app.pautas.core.recognition.Exercise
+import app.pautas.core.recognition.Samples
+import app.pautas.core.recognition.Stroke
+import app.pautas.core.recognition.Trainer
 import app.pautas.core.sample
 import app.pautas.ui.Export
 import app.pautas.ui.ScoreView
@@ -107,8 +112,28 @@ class DeviceTest {
         for ((i, s) in listOf("Instrumentos e volumes", "Título, compositor e página", "Exportar", "Versões").withIndex()) {
             menu(s); shot("${6 + i}-dialogo"); rule.onNodeWithText(if (i == 1) "Cancelar" else "Fechar").performClick()
         }
+        // toque de verdade na clave abre a tela dela
+        val k = view.width / 124f; val at = IntArray(2); rule.runOnUiThread { view.getLocationOnScreen(at) }; val c = l.clefs[0]
+        rule.waitForIdle(); SystemClock.sleep(500)     // sem isto a janela anterior continua aberta: o relógio do Compose só anda quando o teste espera
+        sh("input tap ${(at[0] + (c.x + 1.2f + 2) * k).toInt()} ${(at[1] + (y + 2 + 2) * k).toInt()}")
+        fun opened() = rule.waitUntil(10000) { rule.onAllNodesWithText("Clave de fá").fetchSemanticsNodes().isNotEmpty() }
+        try { opened() } catch (e: Throwable) { sh("screencap -p $OUT/9-clave-falhou.png"); throw e }
+        rule.onNodeWithText("Clave de dó").performClick(); shot("9-clave"); rule.onNodeWithText("Fechar").performClick(); shot("9-clave-na-partitura")
+        rule.waitUntil(5000) { library.load(id).parts[0].staves[0].clef == Clef.ALTO }
+        (c.x + 1.2f to y + 2).let { pen(view, listOf(it, it)) }     // com a caneta também
+        opened(); rule.onNodeWithText("Fechar").performClick()
+        rule.onNodeWithContentDescription("Desfazer").performClick()
         rule.onNodeWithContentDescription("Desfazer").performClick()
         rule.waitUntil(5000) { voice().isEmpty() }
+    }
+
+    /** Quanto demora no aparelho um ajuste à letra com uma rodada completa de exercícios. */
+    @Test fun ajusteALetraTerminaEmTempoUtil() {
+        val r = kotlin.random.Random(1)
+        val l = Exercise.all.flatMap { e -> List(4) { Samples.of(e, List(2) { val x = r.nextFloat() * 2; Stroke(FloatArray(30) { i -> x + cos(i * .4 + x).toFloat() }, FloatArray(30) { i -> i * .1f + r.nextFloat() * .1f }) }, "") } }
+        val t = SystemClock.elapsedRealtime(); val f = Trainer(l).fit(); val s = (SystemClock.elapsedRealtime() - t) / 1000.0
+        Log.i("PautasTest", "ajuste com ${l.size} amostras: $s s, ${f.before} -> ${f.after} de ${f.total}")
+        assertTrue("$s s", s < 240)
     }
 
     @Test fun audioAoVivoAcompanhaORelogio() {

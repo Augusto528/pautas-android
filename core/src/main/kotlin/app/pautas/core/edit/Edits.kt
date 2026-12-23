@@ -312,7 +312,7 @@ class Edits(private val newId: () -> Long) {
         } else ms[from - 1] = ms[from - 1].copy(barline = ms[to].barline)
         ms.subList(from, to + 1).clear()
         return cleanSpans(score.copy(measures = ms, parts = score.parts.map { p -> p.copy(staves = p.staves.map { st ->
-            val clef = st.bars.subList(from, to + 1).mapNotNull { it.clef }.lastOrNull()
+            val clef = st.bars.subList(from, to + 1).mapNotNull { it.changes.lastOrNull()?.clef ?: it.clef }.lastOrNull()
             val bars = st.bars.toMutableList().apply { subList(from, to + 1).clear() }
             if (clef != null && from < bars.size && bars[from].clef == null) bars[from] = bars[from].copy(clef = clef)
             st.copy(bars = bars)
@@ -323,13 +323,30 @@ class Edits(private val newId: () -> Long) {
 
     fun setKey(score: Score, m: Int, key: Int) = editMeasure(score, m) { it.copy(key = key) }
 
-    fun setClef(score: Score, part: Int, staff: Int, m: Int, clef: Clef): Score {
+    /** Clave nova a partir de [tick] no compasso [m]. As notas já escritas mantêm o som; muda a posição delas na pauta. */
+    fun setClef(score: Score, part: Int, staff: Int, m: Int, clef: Clef, tick: Int = 0): Score {
         if (score.parts[part].inst.drums) throw EditException("A pauta de percussão usa só a clave de percussão")
+        if (tick !in 0 until score.capacity(m)) throw EditException("A clave ficaria fora do compasso ${m + 1}")
         return score.editStaff(part, staff) { st ->
-            if (m == 0) st.copy(clef = clef, bars = st.bars.mapAt(0) { it.copy(clef = null) })
-            else st.copy(bars = st.bars.mapAt(m) { it.copy(clef = clef.takeIf { c -> c != st.clefs[m - 1] }) })
+            if (tick > 0) { val l = st.bars[m].changes.filter { it.tick != tick }; val before = l.lastOrNull { it.tick < tick }?.clef ?: st.clefs[m]
+                st.copy(bars = st.bars.mapAt(m) { it.copy(changes = (l + listOfNotNull(ClefChange(tick, clef).takeIf { clef != before })).sortedBy { c -> c.tick }) }) }
+            else if (m == 0) st.copy(clef = clef, bars = st.bars.mapAt(0) { it.copy(clef = null) })
+            else st.copy(bars = st.bars.mapAt(m) { it.copy(clef = clef.takeIf { c -> c != st.clefAt(m - 1, Int.MAX_VALUE) }) })
         }
     }
+
+    /** Retira a mudança de clave em [tick] do compasso [m]: volta a valer a anterior. A primeira clave da pauta não sai. */
+    fun removeClef(score: Score, part: Int, staff: Int, m: Int, tick: Int): Score = score.editStaff(part, staff) { st ->
+        st.copy(bars = st.bars.mapAt(m) { if (tick > 0) it.copy(changes = it.changes.filter { c -> c.tick != tick }) else it.copy(clef = null) })
+    }
+
+    /** Passa para o compasso seguinte as claves que não cabem mais no seu. */
+    private fun carryClefs(score: Score): Score = score.copy(parts = score.parts.map { p -> p.copy(staves = p.staves.map { st ->
+        if (st.bars.indices.all { m -> st.bars[m].changes.all { it.tick < score.capacity(m) } }) st
+        else { var over: Clef? = null; st.copy(bars = st.bars.mapIndexed { m, b ->
+            val out = b.copy(clef = b.clef ?: over, changes = b.changes.filter { it.tick < score.capacity(m) }); over = b.changes.lastOrNull()?.takeIf { it.tick >= score.capacity(m) }?.clef; out
+        }) }
+    }) })
 
     /** Muda a fórmula em [m] e redistribui a música até a próxima mudança de fórmula. */
     fun setTime(score: Score, m: Int, time: TimeSig): Score {
@@ -339,7 +356,7 @@ class Edits(private val newId: () -> Long) {
         val old = lens(score, m until end)
         val keepPickup = score.measures[m].length?.takeIf { it < time.ticks }
         val music = score.parts.any { p -> p.staves.any { st -> st.bars.subList(m, end).any { !it.isEmpty } } }
-        if (!music) return editMeasure(score, m) { it.copy(time = time, length = keepPickup) }
+        if (!music) return carryClefs(editMeasure(score, m) { it.copy(time = time, length = keepPickup) })
 
         val lastUsed = (m until end).last { i -> score.parts.any { p -> p.staves.any { !it.bars[i].isEmpty } } }
         val total = old.take(lastUsed - m + 1).sum()
@@ -350,7 +367,7 @@ class Edits(private val newId: () -> Long) {
         val count = maxOf(need, end - m)
         s = editMeasure(s, m) { it.copy(time = time, length = keepPickup) }
         val caps = List(count) { if (it == 0) first else time.ticks }
-        return cleanSpans(s.copy(parts = s.parts.map { p -> p.copy(staves = p.staves.map { st ->
+        return carryClefs(cleanSpans(s.copy(parts = s.parts.map { p -> p.copy(staves = p.staves.map { st ->
             val src = st.bars.subList(m, m + (end - m))
             val nv = src.maxOf { it.voices.size }
             val voices = List(nv) { v ->
@@ -360,11 +377,15 @@ class Edits(private val newId: () -> Long) {
                 }
                 if (stream.all { it.isRest }) List(count) { emptyList() } else rebar(stream, caps)
             }
+            // as claves acompanham a música para os compassos novos
+            val starts = old.runningFold(0, Int::plus); val news = caps.runningFold(0, Int::plus)
+            val clefs = src.flatMapIndexed { i, b -> listOfNotNull(b.clef?.let { starts[i] to it }) + b.changes.map { starts[i] + it.tick to it.clef } }
             st.copy(bars = st.bars.subList(0, m) + List(count) { i ->
                 val vs = voices.map { it[i] }.dropLastWhile { v -> v.all { it.isRest } }.ifEmpty { listOf(emptyList()) }
-                Bar(vs, src.getOrNull(i)?.clef)
+                val mine = clefs.filter { (t, _) -> t >= news[i] && (t < news[i + 1] || i == count - 1) }.map { (t, c) -> ClefChange(t - news[i], c) }
+                Bar(vs, mine.firstOrNull { it.tick == 0 }?.clef, mine.filter { it.tick > 0 })
             } + st.bars.drop(m + count))
-        }) }))
+        }) })))
     }
 
     /** Distribui [stream] em compassos de capacidade [caps], partindo e ligando notas que atravessam a barra. */

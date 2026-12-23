@@ -52,3 +52,43 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: tablet, path: tablet }
+      # também no log, para quem não consegue baixar o artefato
+      - if: always()
+        run: for f in $(find tablet -name '9-*.png'); do echo "IMG $f"; base64 -w 4000 $f | sed 's/^/B64 /'; done
+  # Publica a versão de app/build.gradle.kts quando ela ainda não existe em Releases. Só age depois que o dono do
+  # repositório cadastra os segredos PAUTAS_KEYSTORE_B64 e PAUTAS_KEYSTORE_PASSWORD.
+  publicar:
+    if: github.event_name == 'push'
+    needs: [build, tablet]
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: write
+    env:
+      CHAVE: ${{ secrets.PAUTAS_KEYSTORE_B64 }}
+      PAUTAS_KEYSTORE_PASSWORD: ${{ secrets.PAUTAS_KEYSTORE_PASSWORD }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: ver
+        run: |
+          v=$(sed -n 's/.*gradleProperty("versao").getOrElse("\([0-9.]*\)").*/\1/p' app/build.gradle.kts)
+          test -n "$v"
+          if [ -z "$CHAVE" ] || [ -z "$PAUTAS_KEYSTORE_PASSWORD" ]; then echo "Segredos não cadastrados: nada a publicar"
+          elif gh release view "v$v" > /dev/null 2>&1; then echo "A versão $v já existe"
+          else echo "v=$v" >> "$GITHUB_OUTPUT"; fi
+      - if: steps.ver.outputs.v
+        uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: 21 }
+      - if: steps.ver.outputs.v
+        uses: gradle/actions/setup-gradle@v4
+      - if: steps.ver.outputs.v
+        env: { V: "${{ steps.ver.outputs.v }}" }
+        run: |
+          export PAUTAS_KEYSTORE="$RUNNER_TEMP/chave.jks"
+          echo "$CHAVE" | base64 -d > "$PAUTAS_KEYSTORE"
+          ./gradlew :app:assembleRelease --console=plain
+          cp app/build/outputs/apk/release/app-release.apk "Pautas-$V.apk"
+          # com outra chave, os tablets recusariam a atualização
+          "$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)/apksigner" verify --print-certs "Pautas-$V.apk" | grep -q 7bfe0d039bee6fc426e7171a52df7c7ef3636d0201fbdb0a44a2523405dffef0
+          gh release create "v$V" "Pautas-$V.apk" --target "$GITHUB_SHA" --title "Pautas $V" --notes-file NOTAS.md

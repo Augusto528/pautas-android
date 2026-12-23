@@ -26,7 +26,11 @@ Cada pull request compila, roda os testes locais e repete o roteiro num emulador
 
 ## Atualizações
 
-O app procura a versão nova em [Releases](https://github.com/Augusto528/pautas-android/releases) quando a biblioteca abre, no máximo de hora em hora, e também ao tocar no número da versão. Para publicar: suba `versao` em `app/build.gradle.kts`, gere o APK com a chave de sempre e crie a versão `vX.Y.Z` com ele anexado. O repositório precisa continuar público para isso funcionar.
+O app procura a versão nova em [Releases](https://github.com/Augusto528/pautas-android/releases) quando a biblioteca abre, no máximo de hora em hora, e também ao tocar no número da versão. Para publicar: suba `versao` em `app/build.gradle.kts` e escreva as novidades em `NOTAS.md`. Com os segredos `PAUTAS_KEYSTORE_B64` e `PAUTAS_KEYSTORE_PASSWORD` cadastrados, o CI publica a versão sozinho quando os testes da `main` passam; sem eles, gere o APK com a chave de sempre e crie a versão `vX.Y.Z` com ele anexado. O repositório precisa continuar público para isso funcionar.
+
+## Claves, armaduras e fórmulas no meio da partitura
+
+A clave pode mudar em qualquer instante do compasso (`Bar.changes`) e vale para todas as vozes da pauta até a próxima. Tocar numa clave abre a tela dela: sinal, linha da nota de referência (1 a 5), oitava e lugar. As notas já escritas guardam o som e mudam de posição. Armadura e fórmula mudam no início de um compasso, à mão ou pelo botão **Compasso**. Tudo sai no PDF e no MusicXML; no MIDI saem armadura e fórmula, já que o formato não tem clave.
 
 ## Treinar com minha letra
 
@@ -41,8 +45,9 @@ O formato exportado é o mesmo do app de iPad; `tools/recognizer/train.py` aceit
 - Escrita em tamanhos de 0,8 a 2,3 vezes o da pauta: semibreve, mínima e semínima sozinhas acertam de 93 a 99%; ponto de aumento dado com um toque, de 91 a 99%; ponto desenhado como bolinha grande, de 74 a 93%.
 - Reconhecimento medido com escrita real de 20 pessoas fora do treino: 90,8% dos símbolos em compassos inteiros (a 0.2.0 fazia 91,7% na mesma medida). Pausa de semínima e fusas são os pontos fracos. Dinâmicas, acentos, fermatas e tercinas nunca foram medidos com escrita real.
 - Figuras juntas (colcheias e semicolcheias ligadas, acordes, notas apertadas): 83% dos grupos certos por inteiro, contra 33% na 0.2.0. Os grupos foram montados com cabeças e hastes reais dessas pessoas e barras desenhadas por computador, porque o conjunto não traz grupos prontos. Colcheias soltas muito apertadas e escritas grandes são o ponto fraco (52%).
+- Claves e armaduras no meio da partitura, com escrita real de 20 pessoas fora do treino: clave de sol 98%, de dó 93%, de fá 88%; armaduras de dois a quatro acidentes, 87 a 88%. Um acidente sozinho continua sendo acidente: armadura de um só se escolhe pela tela do compasso.
 - Latência da caneta não medida num tablet de verdade.
-- Ainda não há letra de música, apoggiaturas, oitavas (8va) escritas, mudança de clave no meio do compasso nem visualização em som real.
+- Ainda não há letra de música, apoggiaturas, oitavas (8va) escritas nem visualização em som real.
 
 ## Organização
 

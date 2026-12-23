@@ -20,7 +20,7 @@ class InkResult(val score: Score, val rejected: List<Int>, val message: String?,
 class Written(val page: Int, val x: Float, val y: Float)
 
 /** Converte tinta em edições da partitura usando o contexto musical (pauta, compasso, notas vizinhas). */
-class InkInterpreter(private val edits: Edits, private val newId: () -> Long, net: SymbolNet = SymbolNet.default, hand: Float = 1f) {
+class InkInterpreter(private val edits: Edits, private val newId: () -> Long, private val net: SymbolNet = SymbolNet.default, hand: Float = 1f) {
     private val segmenter = Segmenter(net)
 
     /** Tamanho da letra de quem escreve; 1 = haste de 3,5 espaços. Ajusta as distâncias aceitas. */
@@ -114,6 +114,8 @@ class InkInterpreter(private val edits: Edits, private val newId: () -> Long, ne
 
         // ---- 2. modificadores de notas novas ----
         val later = mutableListOf<Found>()
+        val loners = mutableListOf<Found>()         // acidentes sem nota ao lado
+        fun middle(f: Found) = if (f.kind == "Flat") f.y1 - min(.7f, (f.y1 - f.y0) * .3f) else f.cy
         for (f in found) {
             if (NOTE[f.kind] != null || REST[f.kind] != null || f.kind == "Notehead" || f.kind == "Whole-Half-Rest") continue
             when (f.kind) {
@@ -126,13 +128,14 @@ class InkInterpreter(private val edits: Edits, private val newId: () -> Long, ne
                         d.base.shorter?.takeIf { d.base.ordinal >= Base.QUARTER.ordinal }?.let { out = edits.setDuration(out, a.id, it, d.dots); touched += a.id } } }
                 }
                 "Sharp", "Flat", "Natural", "Double-Sharp" -> {
-                    val y = if (f.kind == "Flat") f.y1 - min(.7f, (f.y1 - f.y0) * .3f) else f.cy
+                    val y = middle(f)
                     val n = news.filter { n -> n.x - f.x1 > -.4f && n.x - f.x1 < 3f && n.heads().any { abs(it - y) < 1.1f } }.minByOrNull { it.x }
                     val alter = ALTER.getValue(f.kind)
                     val o = onPage.filter { it.heads.isNotEmpty() && it.x - f.x1 > -.6f && it.x - f.x1 < 3f && it.heads.any { h -> abs(h.y - y) < 1.1f } }.minByOrNull { it.x }
                     if (n != null && (o == null || n.x <= o.x)) n.alters += y to alter
                     else if (o != null) { out = edits.setAlter(out, setOf(o.id), alter, o.heads.minBy { abs(it.y - y) }.diatonic); touched += o.id }
-                    else rejected += f
+                    else if (f.kind == "Double-Sharp") rejected += f
+                    else loners += f
                 }
                 "Dot" -> {
                     val n = news.filter { n -> f.cx - n.x > .55f * hand && f.cx - n.x < 1 + 1.9f * hand && (n.headY == null || n.heads().any { abs(it - f.cy) < .6f + .5f * hand }) }.maxByOrNull { it.x }
@@ -166,6 +169,12 @@ class InkInterpreter(private val edits: Edits, private val newId: () -> Long, ne
             }
         }
 
+        // claves desta leva, com a pauta em que foram escritas
+        val clefsNow = later.filter { it.kind.endsWith("-Clef") }.map { f -> val (sys, sp) = layout.staffAt(page, f.cy)!!
+            val c = when (f.kind) { "G-Clef" -> Clef(Sign.G, octave = layout.clefAt(sys, sp, f.cx).takeIf { it.sign == Sign.G }?.octave ?: 0); "F-Clef" -> Clef.BASS
+                else -> Clef(Sign.C, (5 - (f.cy - sp.y).roundToInt()).coerceIn(1, 5)) }
+            Triple(f, sp, c) }
+
         // ---- 3. inserção, compasso a compasso, da esquerda para a direita ----
         fun measureAt(x: Float, y: Float): Triple<SystemPos, StaffPos, MeasurePos> {
             val (sys, sp) = layout.staffAt(page, y)!!
@@ -175,7 +184,9 @@ class InkInterpreter(private val edits: Edits, private val newId: () -> Long, ne
             // Sinais que caem no fim de um compasso alteram os índices, por isso tudo é relido de [out].
             for (n in group.sortedBy { it.x }) {
                 val (_, sp, mp) = measureAt(n.x, n.headY ?: n.f.cy)
-                val clefTop = out.parts[sp.part].staves[sp.staff].clefs[mp.index].top
+                // vale a clave escrita agora à esquerda da nota ou, sem ela, a última desenhada
+                val sys = layout.systems.first { it.page == page && sp in it.staves }
+                val clefTop = (clefsNow.filter { (f, s, _) -> s === sp && f.cx < n.x }.maxByOrNull { it.first.cx }?.third ?: layout.clefAt(sys, sp, n.x)).top
                 fun pitch(y: Float, l: Loc): Pitch {
                     val d = clefTop - ((y - sp.y) * 2).roundToInt()
                     val a = n.alters.minByOrNull { abs(it.first - y) }?.takeIf { abs(it.first - y) < 1.1f }?.second
@@ -221,6 +232,31 @@ class InkInterpreter(private val edits: Edits, private val newId: () -> Long, ne
             val id = nearest(word[0].cx, word[0].cy, 3f)
             if (d != null && id != null) { out = edits.setDynamic(out, setOf(id), d); touched += id } else rejected += word
         }
+        /** Compasso e instante em que entra uma clave: antes da primeira figura à direita dela. */
+        fun moment(f: Found, mp: MeasurePos, sp: StaffPos, s: Score): Pair<Int, Int> {
+            val cap = s.capacity(mp.index); var end = 0; var next: Int? = null
+            for (v in s.bar(sp.part, sp.staff, mp.index).voices) { var t = 0
+                for (e in v) { val x = news.firstOrNull { it.id == e.id }?.x ?: layout.events[e.id]?.let { it.x + .6f }
+                    if (x != null && x > f.cx) { next = min(next ?: t, t); break }
+                    t += e.ticks }
+                end = max(end, t) }
+            // compasso vazio: o tempo em que a clave começa; perto do início, vale desde a barra
+            val beat = s.times[mp.index].beat
+            val tick = next ?: if (end > 0) end else ((f.x0 - mp.contentX) / (mp.x1 - mp.contentX) * cap / beat).toInt().coerceAtLeast(0) * beat
+            return if (tick < cap) mp.index to tick else if (mp.index + 1 < s.measures.size) mp.index + 1 to 0 else throw EditException("Não há compasso depois desta clave")
+        }
+        // dois ou mais acidentes seguidos, sem nota ao lado, na ordem de uma armadura
+        for (row in loners.sortedBy { it.x0 }.fold(mutableListOf<MutableList<Found>>()) { l, f -> val p = l.lastOrNull()?.last()
+            if (p != null && p.kind == f.kind && f.x0 - p.x1 < 1.6f * max(1f, hand) && layout.staffAt(page, p.cy)!!.second === layout.staffAt(page, f.cy)!!.second) l.last() += f else l += mutableListOf(f); l }) {
+            val (_, sp, mp) = measureAt(row[0].cx, row[0].cy); val sys = layout.systems.first { it.page == page && sp in it.staves }
+            val top = (clefsNow.filter { it.second === sp && it.first.cx < row[0].cx }.maxByOrNull { it.first.cx }?.third ?: layout.clefAt(sys, sp, row[0].cx)).top
+            val order = if (row[0].kind == "Flat") listOf(6, 2, 5, 1, 4, 0, 3) else listOf(3, 0, 4, 1, 5, 2, 6)
+            val right = row.withIndex().count { (i, f) -> i < 7 && (top - ((middle(f) - sp.y) * 2).roundToInt()).mod(7) == order[i] }
+            val part = out.parts[sp.part]; val m = target(row[0], mp, layout, sp, out)
+            val key = if (row[0].kind == "Natural") 0.takeIf { row.size >= 2 && m > 0 && abs(out.writtenKey(part, m - 1)) == row.size }
+                else (-7..7).sortedBy { abs(it) }.firstOrNull { part.inst.writtenKey(it) == if (row[0].kind == "Flat") -row.size else row.size }?.takeIf { row.size >= 2 && right * 2 >= row.size }
+            if (key == null || part.inst.drums) rejected += row else out = edits.setKey(out, m, key)
+        }
         for (f in later) attempt(f) {
             val (_, sp, mp) = measureAt(f.cx, f.cy)
             when (f.kind) {
@@ -247,8 +283,8 @@ class InkInterpreter(private val edits: Edits, private val newId: () -> Long, ne
                     if (!ok) throw EditException("Não encontrei três figuras iguais para a tercina")
                 }
                 "G-Clef", "F-Clef", "C-Clef" -> {
-                    val c = when (f.kind) { "G-Clef" -> if (out.parts[sp.part].staves[sp.staff].clef == Clef.TREBLE_8VB) Clef.TREBLE_8VB else Clef.TREBLE; "F-Clef" -> Clef.BASS; else -> if (f.cy - sp.y < 1.5f) Clef.TENOR else Clef.ALTO }
-                    out = edits.setClef(out, sp.part, sp.staff, target(f, mp, layout, sp, out), c)
+                    val (m, tick) = moment(f, mp, sp, out)
+                    out = edits.setClef(out, sp.part, sp.staff, m, clefsNow.first { it.first === f }.third, tick)
                 }
                 "Barline" -> {
                     // haste escrita depois de uma pausa, quando a cabeça já virou nota: semibreve passa a mínima, semínima já tem haste
@@ -303,6 +339,8 @@ class InkInterpreter(private val edits: Edits, private val newId: () -> Long, ne
             else if (abs(x - ext) > .8f) { turns++; dir = -dir; ext = x }
         }
         if (turns < 5) return null
+        // a clave de sol também dá muitas voltas; tomada por rabisco, apagaria as notas vizinhas
+        if (net.classify(listOf(s.scale(1 / knownHand)))[SymbolNet.CLASSES.indexOf("G-Clef")] > .5f) return null
         return evs.filter { e -> if (e.heads.isEmpty()) e.x + .6f in s.x0 + .3f..s.x1 - .3f && (e.top + e.bottom) / 2 in s.y0 - .5f..s.y1 + .5f
             else e.heads.any { it.x + .6f in s.x0 + .3f..s.x1 - .3f && it.y in s.y0 - .5f..s.y1 + .5f } }.map { it.id }.toSet().ifEmpty { null }
     }

@@ -74,6 +74,32 @@ class HomusEval {
         }
     }
 
+    /** Clave real escrita entre a segunda e a terceira nota de um compasso, e armadura de dois a quatro acidentes num compasso vazio. */
+    @Test fun `claves e armaduras no meio da partitura`() {
+        if (root == null) return
+        val rnd = Random(2); val ok = java.util.TreeMap<String, Int>(); val n = HashMap<String, Int>(); val got = HashMap<String, Int>()
+        for (w in writers(81..100)) repeat(4) {
+            for ((k, sign) in listOf("G-Clef" to Sign.G, "F-Clef" to Sign.F, "C-Clef" to Sign.C)) {
+                val ids = Ids(); val ed = Edits(ids); val s = ed.newScore("", "", listOf(if (sign == Sign.G) "cello" else "violin"), bars = 2).fill(0, 0, listOf("c4:q d4:q e4:q f4:q"), ids)
+                val l = Engraver(s).layout(); val y = l.systems[0].staves[0].y; val v = s.bar(0, 0, 0).voices[0]; val x = l.events[v[1].id]!!.x + 1.6f
+                val c = w.filter { it.first == k }[it].second; val line = if (sign == Sign.C) 1 + rnd.nextInt(5) else sign.usual
+                val cy = (c.minOf { a -> a.y0 } + c.maxOf { a -> a.y1 }) / 2; val h = if (sign == Sign.C) 5f - line else if (sign == Sign.F) 1.6f else 2f
+                val r = InkInterpreter(ed, ids).apply(s, l, 0, c.map { it.move(x - c.minOf { a -> a.x0 }, y + h - cy) })
+                n.merge(k, 1, Int::plus); if (r.score.bar(0, 0, 0).changes == listOf(ClefChange(2 * TPQ, Clef(sign, line)))) ok.merge(k, 1, Int::plus) else got.merge("$k: ${r.labels} ${r.score.bar(0, 0, 0).changes}", 1, Int::plus)
+            }
+            for ((k, d) in listOf("Sharp" to listOf(38, 35, 39, 36), "Flat" to listOf(34, 37, 33, 36))) {
+                val ids = Ids(); val ed = Edits(ids); val s = ed.newScore("", "", listOf("violin"), bars = 4); val l = Engraver(s).layout(); val y = l.systems[0].staves[0].y
+                var x = l.systems[0].measures[1].contentX + .3f; val count = 2 + rnd.nextInt(3); val g = w.filter { it.first == k }
+                val ink = d.take(count).flatMap { p -> val a = g[rnd.nextInt(g.size)].second; val cy = if (k == "Flat") a.maxOf { it.y1 } - .7f else (a.minOf { it.y0 } + a.maxOf { it.y1 }) / 2
+                    a.map { it.move(x - a.minOf { b -> b.x0 }, y + (38 - p) / 2f - cy) }.also { x += a.maxOf { b -> b.x1 } - a.minOf { b -> b.x0 } + .15f + rnd.nextFloat() * .5f } }
+                val r = InkInterpreter(ed, ids).apply(s, l, 0, ink)
+                n.merge(k, 1, Int::plus); if (r.score.keys == listOf(0).plus(List(3) { if (k == "Flat") -count else count })) ok.merge(k, 1, Int::plus) else got.merge("$k $count: ${r.labels}", 1, Int::plus)
+            }
+        }
+        println("claves e armaduras: " + n.keys.sorted().joinToString { "$it ${(ok[it] ?: 0) * 100 / n[it]!!}%" } + "\n" + got.entries.sortedByDescending { it.value }.take(25).joinToString("\n") { "${it.value}x ${it.key}" })
+        assertTrue(ok.values.sum() > n.values.sum() * .7)
+    }
+
     @Test fun `cabecas de notas`() {
         if (root == null) return
         val kinds = listOf("Quarter-Note", "Half-Note", "Eighth-Note", "Sixteenth-Note", "Thirty-Two-Note")
