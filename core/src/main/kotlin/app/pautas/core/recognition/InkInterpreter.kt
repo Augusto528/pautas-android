@@ -20,11 +20,11 @@ class InkResult(val score: Score, val rejected: List<Int>, val message: String?,
 class Written(val page: Int, val x: Float, val y: Float)
 
 /** Converte tinta em edições da partitura usando o contexto musical (pauta, compasso, notas vizinhas). */
-class InkInterpreter(private val edits: Edits, private val newId: () -> Long, net: SymbolNet = SymbolNet.default) {
+class InkInterpreter(private val edits: Edits, private val newId: () -> Long, net: SymbolNet = SymbolNet.default, hand: Float = 1f) {
     private val segmenter = Segmenter(net)
 
     /** Tamanho da letra de quem escreve; 1 = haste de 3,5 espaços. Ajusta as distâncias aceitas. */
-    @Volatile private var knownHand = 1f
+    @Volatile private var knownHand = hand
 
     /** Onde a caneta pôs as últimas notas: o espaçamento as move, mas o ponto e a haste ainda vêm no lugar escrito. */
     @Volatile private var last = emptyMap<Long, Written>()

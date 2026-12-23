@@ -32,8 +32,9 @@ class Stroke(val xs: FloatArray, val ys: FloatArray) {
 /**
  * Rede convolucional pequena que classifica um grupo de traços em um símbolo musical.
  * Treinada por tools/recognizer/train.py; a rasterização aqui deve ser idêntica à de lá.
+ * [last]: pesos e vieses da última camada ajustados para a letra de alguém; sem eles valem os de fábrica.
  */
-class SymbolNet(bytes: ByteArray) {
+class SymbolNet(bytes: ByteArray, last: FloatArray? = null) {
     private class Layer(val w: FloatArray, val b: FloatArray)
     private val c1: Layer; private val c2: Layer; private val c3: Layer; private val d1: Layer; private val d2: Layer
 
@@ -44,23 +45,24 @@ class SymbolNet(bytes: ByteArray) {
             return Layer(FloatArray(n) { buf.get() * s }, FloatArray(out) { buf.float })
         }
         c1 = layer(3 * 3 * 3 * 16, 16); c2 = layer(3 * 3 * 16 * 32, 32); c3 = layer(3 * 3 * 32 * 48, 48)
-        d1 = layer((4 * 4 * 48 + 3) * 96, 96); d2 = layer(96 * CLASSES.size, CLASSES.size)
+        d1 = layer((4 * 4 * 48 + 3) * FEATURES, FEATURES); layer(FEATURES * CLASSES.size, CLASSES.size).let { l -> d2 = if (last == null) l else Layer(last.copyOf(l.w.size), last.copyOfRange(l.w.size, l.w.size + l.b.size)) }
         require(!buf.hasRemaining()) { "Pesos incompatíveis com a rede" }
     }
 
+    /** Pesos (característica x classe) e, no fim, vieses da última camada. */
+    val last get() = d2.w + d2.b
+
     /** Probabilidade de cada classe de [CLASSES]. */
-    fun classify(strokes: List<Stroke>): FloatArray {
+    fun classify(strokes: List<Stroke>): FloatArray = dense(features(strokes), d2).also(::softmax)
+
+    /** O que a rede vê num desenho, antes de decidir a classe. */
+    fun features(strokes: List<Stroke>): FloatArray {
         val x0 = strokes.minOf { it.x0 }; val x1 = strokes.maxOf { it.x1 }; val y0 = strokes.minOf { it.y0 }; val y1 = strokes.maxOf { it.y1 }
         var t = raster(strokes, x0, x1, y0, y1)
         t = conv(t, 32, 3, 16, c1); t = conv(t, 16, 16, 32, c2); t = conv(t, 8, 32, 48, c3)
         val f = t.copyOf(t.size + 3)
         f[t.size] = log2(x1 - x0 + .1f); f[t.size + 1] = log2(y1 - y0 + .1f); f[t.size + 2] = strokes.size / 4f
-        val h = dense(f, d1); for (i in h.indices) if (h[i] < 0) h[i] = 0f
-        val o = dense(h, d2)
-        val m = o.max(); var sum = 0f
-        for (i in o.indices) { o[i] = exp(o[i] - m); sum += o[i] }
-        for (i in o.indices) o[i] /= sum
-        return o
+        return dense(f, d1).also { h -> for (i in h.indices) if (h[i] < 0) h[i] = 0f }
     }
 
     private fun log2(v: Float) = (ln(v) / ln(2f))
@@ -127,12 +129,21 @@ class SymbolNet(bytes: ByteArray) {
 
     companion object {
         private const val G = 32
+        const val FEATURES = 96
         val CLASSES = listOf("12-8-Time", "2-2-Time", "2-4-Time", "3-4-Time", "3-8-Time", "4-4-Time", "6-8-Time", "9-8-Time",
             "Barline", "C-Clef", "Common-Time", "Cut-Time", "Dot", "Double-Sharp", "Eighth-Note", "Eighth-Rest", "F-Clef", "Flat",
             "G-Clef", "Half-Note", "Natural", "Quarter-Note", "Quarter-Rest", "Sharp", "Sixteenth-Note", "Sixteenth-Rest",
             "Sixty-Four-Note", "Sixty-Four-Rest", "Thirty-Two-Note", "Thirty-Two-Rest", "Whole-Half-Rest", "Whole-Note",
             "Notehead", "Letter-P", "Letter-F", "Letter-M", "Letter-S", "Letter-Z", "Digit-3", "Accent", "Marcato", "Fermata", "Junk")
 
-        val default by lazy { SymbolNet(SymbolNet::class.java.getResourceAsStream("/symbols.bin")!!.readBytes()) }
+        /** Pesos de fábrica. */
+        val bytes by lazy { SymbolNet::class.java.getResourceAsStream("/symbols.bin")!!.readBytes() }
+        val default by lazy { SymbolNet(bytes) }
+
+        fun softmax(o: FloatArray) {
+            val m = o.max(); var sum = 0f
+            for (i in o.indices) { o[i] = exp(o[i] - m); sum += o[i] }
+            for (i in o.indices) o[i] /= sum
+        }
     }
 }

@@ -15,6 +15,7 @@ import app.pautas.core.io.Library
 import app.pautas.core.layout.Engraver
 import app.pautas.core.layout.Layout
 import app.pautas.core.model.*
+import app.pautas.core.recognition.HandStore
 import app.pautas.core.recognition.InkInterpreter
 import app.pautas.core.recognition.Stroke
 import kotlinx.coroutines.CoroutineScope
@@ -26,6 +27,7 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.File
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -202,7 +204,7 @@ class EditorModel(context: Context, private val library: Library, val id: String
     val rejected = mutableStateListOf<PageStroke>()
     var penDown = false; private set
     private var inkJob: Job? = null
-    private val interpreter by lazy { InkInterpreter(edits, newId) }
+    private val interpreter by lazy { HandStore(File(context.filesDir, "letra")).current().let { (net, hand) -> InkInterpreter(edits, newId, net, hand) } }
 
     /** Última vez que a caneta se mexeu perto da tela sem encostar; 0 se foi embora. */
     private var hoverAt = 0L

@@ -32,6 +32,16 @@ class HomusEval {
         return if (own == null) f else NoteShape(f.headX, (own.y0 + own.y1) / 2, f.up)
     }
 
+    /** PAUTAS_LETRA=ajuste: rede e letra treinadas com metade das amostras de [w]; os testes escrevem com a outra metade. Com outro valor, só separa a metade. */
+    private fun split(w: List<Pair<String, List<Stroke>>>): Triple<List<Pair<String, List<Stroke>>>, SymbolNet, Float> {
+        val mode = System.getenv("PAUTAS_LETRA") ?: return Triple(w, SymbolNet.default, 1f)
+        val (train, test) = w.groupBy { it.first }.values.map { it.take(it.size / 2) to it.drop(it.size / 2) }.let { l -> l.flatMap { it.first } to l.flatMap { it.second } }
+        if (mode != "ajuste") return Triple(test, SymbolNet.default, 1f)
+        return Trainer(train.map(::sample)).fit().let { Triple(test, SymbolNet(SymbolNet.bytes, it.last), it.hand) }
+    }
+
+    private fun sample(x: Pair<String, List<Stroke>>) = Sample(x.first, x.first, mapOf("Half-Note" to 2, "Quarter-Note" to 4, "Eighth-Note" to 8)[x.first]?.let { listOf(Expected(it, 0, listOf(4))) } ?: emptyList(), x.second.map { t -> t.xs.indices.flatMap { listOf(t.xs[it], t.ys[it]) } }, "")
+
     private fun Stroke.move(dx: Float, dy: Float) = Stroke(FloatArray(xs.size) { xs[it] + dx }, FloatArray(ys.size) { ys[it] + dy })
 
     @Test fun `simbolos isolados de escritores ineditos`() {
@@ -43,6 +53,25 @@ class HomusEval {
         }
         println("isolados: ${ok * 1000 / n / 10.0}% de $n, ${t / n / 1000} us cada")
         assertTrue(ok > n * .9)
+    }
+
+    /** Ajuste à letra de cada escritor inédito: treina com três de cada quatro amostras dele, confere na quarta e na escrita dos outros. */
+    @Test fun `ajuste a letra`() {
+        if (root == null) return
+        val ws = writers(81..100); val rates = (System.getenv("PAUTAS_AJUSTE") ?: "0.003:0.02:120").split(",").map { it.split(":").map { v -> v.toFloat() } }
+        fun right(net: SymbolNet, l: List<Pair<String, List<Stroke>>>) = l.count { (k, s) -> val p = net.classify(s); SymbolNet.CLASSES[p.indices.maxBy { p[it] }] == k }
+        for ((rate, pull, steps) in rates) {
+            val r = ws.indices.toList().parallelStream().map { i ->
+                val mine = ws[i].groupBy { it.first }.values; val test = mine.map { it.last() }; val train = mine.flatMap { it.dropLast(1) }
+                val samples = train.map(::sample)
+                val t0 = System.nanoTime(); val f = Trainer(samples, rate, pull, steps.toInt()).fit(); val ms = (System.nanoTime() - t0) / 1_000_000; val net = SymbolNet(SymbolNet.bytes, f.last)
+                val others = ws[(i + 1) % 20] + ws[(i + 7) % 20]
+                listOf(test.size, right(SymbolNet.default, test), right(net, test), others.size, right(SymbolNet.default, others), right(net, others), f.total, f.before, f.after, if (f.better) 1 else 0, ms.toInt())
+            }.toList().reduce { a, b -> a.zip(b) { x, y -> x + y } }
+            fun p(a: Int, b: Int) = "${r[a] * 1000 / r[b] / 10.0}%"
+            println("ajuste $rate $pull $steps: nele ${p(1, 0)} -> ${p(2, 0)}, nos outros ${p(4, 3)} -> ${p(5, 3)}, estimado ${p(7, 6)} -> ${p(8, 6)}, aceito ${r[9]}/20, ${r[10] / 20} ms")
+            assertTrue(r[2] > r[1])
+        }
     }
 
     @Test fun `cabecas de notas`() {
@@ -98,7 +127,7 @@ class HomusEval {
         val figs = mapOf("Half-Note" to Base.HALF, "Quarter-Note" to Base.QUARTER, "Eighth-Note" to Base.EIGHTH, "Sixteenth-Note" to Base.N16)
         val rests = mapOf("Quarter-Rest" to Base.QUARTER, "Eighth-Rest" to Base.EIGHTH)
         val rnd = Random(7); var good = 0; var total = 0; var bars = 0; var perfect = 0; var nd = 0; var slow = 0L; val why = java.util.TreeMap<String, Int>()
-        for (w in writers(81..100)) repeat(20) {
+        for ((w, net, hand) in writers(81..100).map(::split)) repeat(20) {
             val ids = Ids(); val ed = Edits(ids)
             val s = ed.newScore("", "", listOf("violin"), bars = 1)
             val l = Engraver(s).layout(); val y = l.systems[0].staves[0].y; val m = l.systems[0].measures[0]
@@ -122,7 +151,7 @@ class HomusEval {
                 x += sm.maxOf { it.x1 } - sm.minOf { it.x0 } + .9f + rnd.nextFloat()
                 want += b to ((if (h != null) 38 - pos else null) to (if (h != null) carry[pos] ?: 0 else 0))
             }
-            val t0 = System.nanoTime(); val r = InkInterpreter(ed, ids).apply(s, l, 0, ink); slow = maxOf(slow, System.nanoTime() - t0)
+            val t0 = System.nanoTime(); val r = InkInterpreter(ed, ids, net, hand).apply(s, l, 0, ink); slow = maxOf(slow, System.nanoTime() - t0)
             val got = r.score.bar(0, 0, 0).voices[0].map { e -> e.dur.base to (e.notes.firstOrNull()?.pitch?.diatonic to (e.notes.firstOrNull()?.pitch?.alter ?: 0)) }
             // alinhamento por subsequência comum
             val d = Array(want.size + 1) { IntArray(got.size + 1) }
@@ -142,11 +171,11 @@ class HomusEval {
      */
     @Test fun `figuras juntas`() {
         if (root == null) return
-        val ws = writers(81..100); val styles = listOf("colcheias", "semicolcheias", "misto", "traço contínuo", "barra rabiscada", "acorde", "acorde de mínima", "acordes ligados", "notas apertadas", "colcheias soltas apertadas")
+        val split = writers(81..100).map(::split); val ws = split.map { it.first }; val styles = listOf("colcheias", "semicolcheias", "misto", "traço contínuo", "barra rabiscada", "acorde", "acorde de mínima", "acordes ligados", "notas apertadas", "colcheias soltas apertadas")
         val show = System.getenv("PAUTAS_VER"); val lines = (System.getenv("PAUTAS_K")?.split(",")?.map { it.toFloat() } ?: listOf(1f, 1.5f, 2f)).flatMap { k -> (System.getenv("PAUTAS_S")?.split(",") ?: styles).map { k to it } }.parallelStream().map { (k, style) ->
             var slow = 0L; val rnd = Random(11); var ok = 0; var n = 0; var hit = 0; var all = 0; val got = HashMap<String, Int>(); val why = java.util.TreeMap<String, Int>()
             fun j(a: Float) = (rnd.nextFloat() * 2 - 1) * a
-            for (w in ws) repeat(System.getenv("PAUTAS_N")?.toInt() ?: 4) {
+            for ((w, net, hand) in split) repeat(System.getenv("PAUTAS_N")?.toInt() ?: 4) {
                 val flagged = style == "colcheias soltas apertadas"; val half = style == "acorde de mínima"
                 val beams = when (style) { "colcheias", "traço contínuo", "barra rabiscada", "acordes ligados" -> 1; "semicolcheias", "misto" -> 2; else -> 0 }
                 val chord = style.startsWith("acorde")
@@ -198,7 +227,7 @@ class HomusEval {
                 val ids = Ids(); val ed = Edits(ids); val s = ed.newScore("", "", listOf("violin"), bars = 2)
                 val l = Engraver(s).layout(); val y = l.systems[0].staves[0].y; val m = l.systems[0].measures[0]
                 val big = ink.map { s0 -> Stroke(FloatArray(s0.xs.size) { m.contentX + 1.5f + s0.xs[it] * k }, FloatArray(s0.ys.size) { y + s0.ys[it] * k }) }
-                val t0 = System.nanoTime(); val r = InkInterpreter(ed, ids).apply(s, l, 0, big); slow = maxOf(slow, System.nanoTime() - t0)
+                val t0 = System.nanoTime(); val r = InkInterpreter(ed, ids, net, hand).apply(s, l, 0, big); slow = maxOf(slow, System.nanoTime() - t0)
                 val g = r.score.parts[0].staves[0].bars.flatMap { it.voices[0] }.filter { !it.isRest }.map { e -> e.dur.base to e.notes.map { it.pitch.diatonic } }
                 val d = Array(want.size + 1) { IntArray(g.size + 1) }
                 for (a in want.indices) for (b in g.indices) d[a + 1][b + 1] = if (want[a] == g[b]) d[a][b] + 1 else maxOf(d[a][b + 1], d[a + 1][b])

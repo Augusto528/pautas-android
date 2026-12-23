@@ -28,6 +28,14 @@ Cada pull request compila, roda os testes locais e repete o roteiro num emulador
 
 O app procura a versão nova em [Releases](https://github.com/Augusto528/pautas-android/releases) quando a biblioteca abre, no máximo de hora em hora, e também ao tocar no número da versão. Para publicar: suba `versao` em `app/build.gradle.kts`, gere o APK com a chave de sempre e crie a versão `vX.Y.Z` com ele anexado. O repositório precisa continuar público para isso funcionar.
 
+## Treinar com minha letra
+
+Área separada, aberta pela biblioteca. A pessoa copia cada símbolo e alguns grupos (colcheias ligadas, acordes, pontos); as amostras ficam em `filesDir/letra/amostras.json` e só saem do tablet por **Exportar amostras**. **Ajustar o reconhecimento** treina no próprio aparelho a última camada da rede, puxada para os pesos de fábrica, e só adota o resultado se ele ler melhor amostras que ficaram fora do ajuste (validação em quatro partes). **Voltar ao original** desfaz.
+
+Medido com 20 pessoas fora do treino, símbolos sozinhos passaram de 93,9% para 97,3% com três amostras de cada; com duas de cada, compassos inteiros de 89,1% para 90,1%; figuras juntas sem mudança relevante (81,0% e 80,5%). As amostras de grupos servem para conferir o ajuste e para tirar exemplos de cabeças de nota.
+
+O formato exportado é o mesmo do app de iPad; `tools/recognizer/train.py` aceita uma pasta desses arquivos para um treino geral.
+
 ## O que ainda é provisório
 
 - Escrita em tamanhos de 0,8 a 2,3 vezes o da pauta: semibreve, mínima e semínima sozinhas acertam de 93 a 99%; ponto de aumento dado com um toque, de 91 a 99%; ponto desenhado como bolinha grande, de 74 a 93%.

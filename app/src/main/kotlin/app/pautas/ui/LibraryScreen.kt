@@ -37,7 +37,7 @@ private var found: Release? = null
 private var checkedAt = 0L
 
 @Composable
-fun LibraryScreen(library: Library, onOpen: (String) -> Unit) {
+fun LibraryScreen(library: Library, onTrain: () -> Unit, onOpen: (String) -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var list by remember { mutableStateOf<List<ScoreInfo>?>(null) }
@@ -85,6 +85,8 @@ fun LibraryScreen(library: Library, onOpen: (String) -> Unit) {
                 Text("Pautas", style = MaterialTheme.typography.displaySmall, fontFamily = FontFamily.Serif)
                 TextButton({ look(true) }, enabled = update == null) { Text("Versão ${BuildConfig.VERSION_NAME}", color = MaterialTheme.colorScheme.onSurfaceVariant) }
                 Spacer(Modifier.weight(1f))
+                TextButton(onTrain) { Icon(Icons.Pen, null); Spacer(Modifier.width(8.dp)); Text("Treinar com minha letra") }
+                Spacer(Modifier.width(8.dp))
                 OutlinedButton({ pick.launch(arrayOf("*/*")) }) { Text("Importar") }
             }
             update?.let { r -> UpdateCard(r, progress) { scope.launch {
