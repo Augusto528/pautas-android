@@ -50,5 +50,8 @@ fun sample(ids: Ids = Ids()): Score {
     s = ed.setKey(s, 5, 2)
     s = ed.setTime(s, 6, TimeSig(6, 8))
     s = ed.setClef(s, 3, 0, 4, Clef.TENOR)
+    s = ed.setClef(s, 3, 0, 1, Clef(Sign.C, 2), 2 * TPQ)
+    s = ed.setClef(s, 3, 0, 2, Clef(Sign.F, 3))
+    s = ed.setClef(s, 0, 0, 1, Clef(Sign.G, octave = 1), TPQ)
     return ed.editMeasure(s, 7) { it.copy(repeatStart = true) }.let { ed.editMeasure(it, 8) { m -> m.copy(repeatEnd = true, volta = 1) } }
 }

@@ -206,7 +206,7 @@ class ScoreView(context: Context, private val model: EditorModel) : FrameLayout(
         performClick()
         when (t) {
             Tool.INSERT -> model.insertAt(p.page, p.x, p.y)
-            Tool.ERASER -> model.hit(p.page, p.x, p.y)?.let { id -> model.edit { delete(it, setOf(id)) } }
+            Tool.ERASER -> model.hit(p.page, p.x, p.y)?.let { id -> model.edit { delete(it, setOf(id)) } } ?: model.eraseClef(p.page, p.x, p.y)
             else -> model.tap(p.page, p.x, p.y)
         }
     }
@@ -321,7 +321,7 @@ class ScoreView(context: Context, private val model: EditorModel) : FrameLayout(
     }
 
     private fun erase(p: Pt) {
-        model.hit(p.page, p.x, p.y, .8f)?.let { erased += it }
+        model.hit(p.page, p.x, p.y, .8f)?.let { erased += it } ?: model.eraseClef(p.page, p.x, p.y)
         fun near(s: PageStroke) = s.page == p.page && s.stroke.xs.indices.any { abs(s.stroke.xs[it] - p.x) < .8f && abs(s.stroke.ys[it] - p.y) < .8f }
         model.rejected.removeAll(::near); model.pending.removeAll(::near)
     }

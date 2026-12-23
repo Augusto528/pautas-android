@@ -135,4 +135,16 @@ class InkTest {
         val p = pos(0, 1)
         write(listOf(path(*Array(9) { (p.x + if (it % 2 == 0) -.8f else 2f) to p.heads[0].y - .4f + it * .1f }))); assertEquals("a4:QUARTER r:QUARTER c5:HALF", show(0))
     }
+
+    @Test fun `clave no meio do compasso e armadura escritas a mao`() {
+        write(quarter(x(0), y + 3), quarter(x(0) + 4, y + 2), quarter(x(0) + 8, y + 1))
+        val a = pos(0, 1).x + 1.9f
+        // clave de fá pouco antes da terceira nota
+        write(listOf(Stroke(FloatArray(24) { a + .2f + 1.1f * sin(it * 4.4 / 23 - .7).toFloat() }, FloatArray(24) { y + .2f + it * .14f }), ring(a + 1.9f, y + .5f, .12f, .12f, 2f), ring(a + 1.9f, y + 1.5f, .12f, .12f, 2f)))
+        assertEquals(listOf(ClefChange(2 * TPQ, Clef.BASS)), s.bar(0, 0, 0).changes)
+        fun sharp(x: Float, c: Float) = listOf(path(x + .3f to y + c - 1.4f, x + .3f to y + c + 1.4f), path(x + .9f to y + c - 1.4f, x + .9f to y + c + 1.4f), path(x - .1f to y + c - .3f, x + 1.3f to y + c - .6f), path(x - .1f to y + c + .7f, x + 1.3f to y + c + .4f))
+        val b = l.systems[0].measures[1].contentX + .5f
+        write(sharp(b, 1f), sharp(b + 1.9f, 2.5f))          // fá e dó na clave de fá
+        assertEquals(listOf(0, 2, 2), s.keys.take(3))
+    }
 }

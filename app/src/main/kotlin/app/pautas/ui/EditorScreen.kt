@@ -64,6 +64,7 @@ fun EditorScreen(library: Library, id: String, onClose: () -> Unit) {
         }
         Sheet.NONE -> {}
     }
+    m.clefSpot?.let { ClefDialog(m, score, it) { m.clefSpot = null } }
 }
 
 private suspend fun launchSnack(s: SnackbarHostState, t: String) { s.showSnackbar(t, duration = SnackbarDuration.Short) }

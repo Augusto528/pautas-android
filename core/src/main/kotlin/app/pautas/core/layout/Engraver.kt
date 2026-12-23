@@ -43,12 +43,13 @@ class Engraver(private val score: Score, private val only: Int? = null) {
     private val pageH = (if (score.landscape) 210 else 297) * mm
     private val margin = 13 * mm
     private val events = HashMap<Long, EventPos>()
+    private val clefs = mutableListOf<ClefPos>()
     private val chordById = HashMap<Long, Chord>()
 
     fun layout(): Layout {
         val pages = mutableListOf(Page(pageW, pageH))
         val systems = mutableListOf<SystemPos>()
-        if (staves.isEmpty()) return Layout(pages, systems, events)
+        if (staves.isEmpty()) return Layout(pages, systems, events, clefs)
         val measured = measureAll()
 
         var y = margin
@@ -82,16 +83,17 @@ class Engraver(private val score: Score, private val only: Int? = null) {
             pages.last().prims += sys.prims
             val page = pages.size - 1
             systems += SystemPos(page, y, y + height, staves.mapIndexed { i, s -> StaffPos(s.part, s.staff, sys.ys[i] + dy) }, sys.measures)
+            sys.clefs.forEach { (si, c) -> clefs += ClefPos(c.part, c.staff, c.measure, c.tick, c.clef, page, c.x, sys.ys[si] + dy, c.scale) }
             for (m in from until to) measured[m].cells.forEachIndexed { i, c -> for (ch in c.chords) register(ch, page, sys.ys[i] + dy) }
             y += height + 4f
             from = to
         }
         pages.forEachIndexed { i, p -> if (i > 0) p.prims += Text("${i + 1}", pageW / 2, pageH - margin / 2, 1.6f, Align.CENTER) }
-        return Layout(pages, systems, events)
+        return Layout(pages, systems, events, clefs)
     }
 
     private fun register(c: Chord, page: Int, dy: Float) {
-        val top = staves.first { it.part == c.loc.part && it.staff == c.loc.staff }.s.clefs[c.loc.measure].top
+        val top = staves.first { it.part == c.loc.part && it.staff == c.loc.staff }.s.clefAt(c.loc.measure, c.tick).top
         events[c.e.id] = EventPos(c.e.id, c.loc, c.tick, page, c.x,
             c.ys.mapIndexed { i, y -> HeadPos(top - (y * 2).toInt(), headX(c, i), y + dy) },
             c.top + dy, c.bottom + dy, if (c.hasStem) c.stemX else null, c.tip + dy, c.up, c.x + c.right)
@@ -109,6 +111,8 @@ class Engraver(private val score: Score, private val only: Int? = null) {
                 val a = onsets.getOrPut(ch.tick) { floatArrayOf(0f, 0f) }
                 a[0] = max(a[0], ch.left); a[1] = max(a[1], ch.right)
             }
+            // a clave no meio do compasso ganha lugar à esquerda da coluna em que começa a valer
+            cells.forEachIndexed { i, c -> for (ch in staves[i].s.bars[m].changes) onsets.getOrPut(ch.tick) { floatArrayOf(0f, 0f) }.let { a -> a[0] = max(a[0], leftAt(c, ch.tick) + CLEF) } }
             val filled = cells.maxOf { c -> c.chords.maxOfOrNull { it.tick + it.e.ticks } ?: 0 }
             val ticks = onsets.keys.toIntArray()
             val ext = onsets.values.toTypedArray()
@@ -120,13 +124,15 @@ class Engraver(private val score: Score, private val only: Int? = null) {
             val end = max(filled, ticks.last())
             var w = offs.last() + max(spring(end - ticks.last()), ext.last()[1] + .7f)
             if (filled < cap) w += spring(cap - filled)   // espaço livre para continuar escrevendo
-            Measured(cells, ticks, offs, max(w, 6f))
+            Measured(cells, ticks, offs, max(w, if (cells.all { it.chords.isEmpty() }) EMPTY_BAR else 6f))
         }
     }
 
+    /** Quanto as notas da pauta em [tick] avançam para a esquerda da coluna. */
+    private fun leftAt(c: Cell, tick: Int) = c.chords.filter { it.tick == tick }.maxOfOrNull { it.left } ?: 0f
+
     private fun cell(s: StaffRef, si: Int, m: Int, tied: HashMap<Int, Set<Int>>): Cell {
         val bar = s.s.bars[m]
-        val clef = s.s.clefs[m]
         val key = score.writtenKey(s.p, m)
         val drums = s.p.inst.drums
         val multi = bar.voices.count { it.isNotEmpty() } > 1
@@ -136,7 +142,7 @@ class Engraver(private val score: Score, private val only: Int? = null) {
         val chords = raws.map { r ->
             val e = r.e
             val ps = e.notes.map { it.pitch }.sortedDescending()          // de cima para baixo
-            val ys = FloatArray(ps.size) { (clef.top - ps[it].diatonic) / 2f }
+            val ys = s.s.clefAt(m, r.t).top.let { top -> FloatArray(ps.size) { (top - ps[it].diatonic) / 2f } }
             val up = if (multi) r.v == 0 else ys.isEmpty() || (ys.first() + ys.last()) / 2 > 2f
             val flip = BooleanArray(ps.size)
             val order = if (up) ps.indices.reversed() else ps.indices
@@ -215,7 +221,7 @@ class Engraver(private val score: Score, private val only: Int? = null) {
 
     // ---------------------------------------------------------------- sistema
 
-    private class Sys(val prims: List<Prim>, val ys: List<Float>, val measures: List<MeasurePos>, val top: Float, val bottom: Float)
+    private class Sys(val prims: List<Prim>, val ys: List<Float>, val measures: List<MeasurePos>, val clefs: List<Pair<Int, ClefPos>>, val top: Float, val bottom: Float)
 
     private fun buildSystem(all: List<Measured>, from: Int, to: Int, x0: Float, avail: Float, head: Float, natural: Float, page: Int): Sys {
         val fixed = head + (from + 1 until to).sumOf { prefixWidth(it).toDouble() }.toFloat()
@@ -233,7 +239,8 @@ class Engraver(private val score: Score, private val only: Int? = null) {
             measures += MeasurePos(m, x, cx, x1, md.ticks, xs)
             x = x1
         }
-        val per = staves.indices.map { si -> drawStaff(si, all, measures) }
+        val drawn = mutableListOf<Pair<Int, ClefPos>>()
+        val per = staves.indices.map { si -> drawStaff(si, all, measures) { drawn += si to it } }
         // empilha as pautas pela altura ocupada
         val ys = mutableListOf<Float>()
         var prevBottom = 0f
@@ -249,7 +256,7 @@ class Engraver(private val score: Score, private val only: Int? = null) {
         val prims = per.flatten().toMutableList()
         prims += Text("${from + 1}", x0, -1.6f, 1.2f).takeIf { from > 0 } ?: Text("", x0, 0f, 1f)
         frame(prims, ys, measures, x0, from == 0)
-        return Sys(prims, ys, measures, min(-1f, prims.minOf { it.top }), prims.maxOf { it.bottom })
+        return Sys(prims, ys, measures, drawn, min(-1f, prims.minOf { it.top }), prims.maxOf { it.bottom })
     }
 
     /** Barras de compasso, chaves, colchetes e nomes. */
@@ -306,9 +313,13 @@ class Engraver(private val score: Score, private val only: Int? = null) {
 
     // ---------------------------------------------------------------- pauta
 
-    private fun drawStaff(si: Int, all: List<Measured>, ms: List<MeasurePos>): MutableList<Prim> {
+    private fun drawStaff(si: Int, all: List<Measured>, ms: List<MeasurePos>, placed: (ClefPos) -> Unit): MutableList<Prim> {
         val s = staves[si]
         val out = mutableListOf<Prim>()
+        fun clef(c: Clef, m: Int, tick: Int, x: Float, scale: Float) {
+            out += Glyph(Smufl.clef(c), x, if (c.sign == Sign.PERCUSSION) 2f else 5f - c.line, 0, scale)
+            placed(ClefPos(s.part, s.staff, m, tick, c, 0, x, 0f, scale))
+        }
         for (l in 0..4) out += Line(ms[0].x0, l.toFloat(), ms.last().x1, l.toFloat(), .13f)
         for (mp in ms) {
             val m = mp.index
@@ -316,10 +327,10 @@ class Engraver(private val score: Score, private val only: Int? = null) {
             val key = score.writtenKey(s.p, m)
             var x = mp.x0 + .6f
             if (firstInSys) {
-                clef(out, s.s.clefs[m], x, 1f); x += 3.1f
+                clef(s.s.clefs[m], m, 0, x, 1f); x += 3.1f
                 x = keySig(out, s.s.clefs[m], key, x) + if (staves.any { score.writtenKey(it.p, m) != 0 }) .3f else 0f
             } else {
-                if (staves.any { it.s.bars[m].clef != null }) { s.s.bars[m].clef?.let { clef(out, it, x, .8f) }; x += 2.8f }
+                if (staves.any { it.s.bars[m].clef != null }) { s.s.bars[m].clef?.let { clef(it, m, 0, x, .8f) }; x += 2.8f }
                 if (staves.any { keyChange(it, m) }) x = keySig(out, s.s.clefs[m], key, x, if (key == 0) score.writtenKey(s.p, m - 1) else 0) + .3f
             }
             if (showsTime(m)) {
@@ -327,23 +338,21 @@ class Engraver(private val score: Score, private val only: Int? = null) {
                 timeSig(out, score.times[m], mp.contentX - 2.2f - if (score.measures[m].repeatStart) 1.2f else 0f)
             }
             if (si == 0) tempo(out, score.measures[m], mp)
+            for (c in s.s.bars[m].changes) clef(c.clef, m, c.tick, mp.xs[mp.ticks.binarySearch(c.tick)] - leftAt(all[m].cells[si], c.tick) - CLEF + .3f, .8f)
             drawCell(out, s, all[m].cells[si], mp)
         }
         spans(out, s, ms)
         return out
     }
 
-    private fun clef(out: MutableList<Prim>, c: Clef, x: Float, scale: Float) {
-        val cp = when (c) { Clef.TREBLE -> 0xE050; Clef.BASS -> 0xE062; Clef.ALTO, Clef.TENOR -> 0xE05C; Clef.TREBLE_8VB -> 0xE052; Clef.PERCUSSION -> 0xE069 }
-        out += Glyph(cp, x, if (c == Clef.PERCUSSION) 2f else 5f - c.line, 0, scale)
-    }
-
     private fun keySig(out: MutableList<Prim>, clef: Clef, key: Int, x: Float, cancel: Int = 0): Float {
         val k = if (key == 0) cancel else key
         val pos = if (k > 0) SHARPS else FLATS
+        // o desenho da clave de sol, na oitava que melhor cabe na pauta
+        val off = (-4..2).map { it * 7 }.minBy { abs((clef.top - it) / 2f - 19) }
         for (i in 0 until abs(k)) {
-            var d = pos[i] + when (clef) { Clef.BASS -> -14; Clef.ALTO, Clef.TENOR, Clef.TREBLE_8VB -> -7; else -> 0 }
-            if (clef == Clef.TENOR && k > 0 && d > clef.top) d -= 7
+            var d = pos[i] + off
+            if (k > 0 && d > clef.top + (if (clef.sign == Sign.C) 0 else 1)) d -= 7
             out += Glyph(if (key == 0) 0xE261 else if (k > 0) 0xE262 else 0xE260, x + i, (clef.top - d) / 2f)
         }
         return x + abs(k)
@@ -370,7 +379,7 @@ class Engraver(private val score: Score, private val only: Int? = null) {
 
     private fun drawCell(out: MutableList<Prim>, s: StaffRef, cell: Cell, mp: MeasurePos) {
         if (cell.chords.isEmpty()) {
-            out += Glyph(Smufl.REST_WHOLE, (mp.contentX + mp.x1) / 2 - .56f, 1f, 0, ghost = true)
+            out += Glyph(Smufl.REST_WHOLE, ((mp.xs.getOrNull(mp.ticks.indexOf(s.s.bars[mp.index].changes.lastOrNull()?.tick ?: -1)) ?: mp.contentX) + mp.x1) / 2 - .56f, 1f, 0, ghost = true)
             return
         }
         val multi = s.s.bars[mp.index].voices.count { it.isNotEmpty() } > 1
@@ -558,6 +567,8 @@ class Engraver(private val score: Score, private val only: Int? = null) {
     private companion object {
         const val HEAD = 1.18f
         const val EMPTY_BAR = 13f
+        /** Largura reservada para uma clave no meio do compasso. */
+        const val CLEF = 2.9f
         val SHARPS = intArrayOf(38, 35, 39, 36, 33, 37, 34)
         val FLATS = intArrayOf(34, 37, 33, 36, 32, 35, 31)
     }

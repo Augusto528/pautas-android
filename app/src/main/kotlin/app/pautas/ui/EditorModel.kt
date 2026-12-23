@@ -39,6 +39,9 @@ class Doc(val score: Score, val layout: Layout, val only: Int?)
 
 data class Spot(val part: Int, val staff: Int, val measure: Int)
 
+/** Clave em edição: a que vale na pauta a partir de [tick] no compasso [measure]. */
+data class ClefSpot(val part: Int, val staff: Int, val measure: Int, val tick: Int)
+
 /** Traço em coordenadas da página [page]. */
 class PageStroke(val page: Int, val stroke: Stroke)
 
@@ -161,7 +164,25 @@ class EditorModel(context: Context, private val library: Library, val id: String
         return sys.measures.lastOrNull { it.x0 <= x }?.takeIf { x <= it.x1 }?.let { Spot(sp.part, sp.staff, it.index) }
     }
 
+    var clefSpot by mutableStateOf<ClefSpot?>(null)
+
+    /** Toque numa clave abre a tela dela. */
+    private fun openClef(page: Int, x: Float, y: Float): Boolean {
+        val d = doc?.takeIf { it.score === score } ?: return false
+        val c = d.layout.clefHit(page, x, y) ?: return false
+        if (d.score.parts[c.part].inst.drums) messages.trySend("A pauta de percussão usa só a clave de percussão") else clefSpot = ClefSpot(c.part, c.staff, c.measure, c.tick)
+        return true
+    }
+
+    /** Borracha: apaga a mudança de clave; a clave que só repete a vigente no começo do sistema fica. */
+    fun eraseClef(page: Int, x: Float, y: Float) {
+        val c = doc?.layout?.clefHit(page, x, y) ?: return
+        val b = score?.parts?.getOrNull(c.part)?.staves?.getOrNull(c.staff)?.bars?.getOrNull(c.measure) ?: return
+        if (if (c.tick > 0) b.changes.any { it.tick == c.tick && it.clef == c.clef } else c.measure > 0 && b.clef == c.clef) edit { removeClef(it, c.part, c.staff, c.measure, c.tick) }
+    }
+
     fun tap(page: Int, x: Float, y: Float) {
+        if (openClef(page, x, y)) return
         val h = hit(page, x, y)
         spot = spotAt(page, x, y)
         selection = when { h == null -> emptySet(); h in selection -> selection - h; tool == Tool.SELECT -> selection + h; else -> setOf(h) }
@@ -181,9 +202,10 @@ class EditorModel(context: Context, private val library: Library, val id: String
     fun insertAt(page: Int, x: Float, y: Float) {
         val d = doc ?: return
         if (d.score !== score) return
+        if (openClef(page, x, y)) return
         val at = spotAt(page, x, y) ?: return
-        val sp = d.layout.staffAt(page, y)!!.second
-        val top = d.score.parts[at.part].staves[at.staff].clefs[at.measure].top
+        val (sys, sp) = d.layout.staffAt(page, y)!!
+        val top = d.layout.clefAt(sys, sp, x).top
         val dia = top - ((y - sp.y) * 2).roundToInt()
         val l0 = Loc(at.part, at.staff, at.measure, voice, 0)
         val evs = d.score.voice(l0)

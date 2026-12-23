@@ -13,6 +13,8 @@ import javax.xml.parsers.DocumentBuilderFactory
 object MusicXml {
     // ------------------------------------------------------------ exportação
 
+    private fun clef(staff: Int, c: Clef) = "<clef number=\"${staff + 1}\"><sign>${c.sign.xml}</sign>${if (c.sign == Sign.PERCUSSION) "" else "<line>${c.line}</line>"}${if (c.octave != 0) "<clef-octave-change>${c.octave}</clef-octave-change>" else ""}</clef>"
+
     fun write(source: Score, ids: () -> Long): String {
         val score = source.completed(ids)
         val sb = StringBuilder()
@@ -53,9 +55,7 @@ object MusicXml {
                     key?.let { sb.append("<key><fifths>$it</fifths></key>") }
                     time?.let { sb.append("<time${if (it.symbol) if (it.unit == 2) " symbol=\"cut\"" else " symbol=\"common\"" else ""}><beats>${it.beats}</beats><beat-type>${it.unit}</beat-type></time>") }
                     if (m == 0) sb.append("<staves>${part.staves.size}</staves>")
-                    clefs.forEachIndexed { i, c -> c?.let {
-                        sb.append("<clef number=\"${i + 1}\"><sign>${it.xmlSign}</sign>${if (it == Clef.PERCUSSION) "" else "<line>${it.line}</line>"}${if (it.octave != 0) "<clef-octave-change>${it.octave}</clef-octave-change>" else ""}</clef>")
-                    } }
+                    clefs.forEachIndexed { i, c -> c?.let { sb.append(clef(i, it)) } }
                     if (m == 0 && part.inst.semis != 0) {
                         val o = part.inst.semis / 12
                         sb.append("<transpose><diatonic>${part.inst.steps - 7 * o}</diatonic><chromatic>${part.inst.semis - 12 * o}</chromatic>${if (o != 0) "<octave-change>$o</octave-change>" else ""}</transpose>")
@@ -72,6 +72,13 @@ object MusicXml {
                 val cap = score.capacity(m)
                 var back = 0
                 part.staves.forEachIndexed { si, st ->
+                    // claves no meio: avança até cada uma e volta ao início antes das notas da pauta
+                    st.bars[m].changes.takeIf { it.isNotEmpty() }?.let { cs ->
+                        if (back > 0) l("<backup><duration>$back</duration></backup>")
+                        var at = 0
+                        for (c in cs) { l("<forward><duration>${c.tick - at}</duration></forward>"); at = c.tick; l("<attributes>${clef(si, c.clef)}</attributes>") }
+                        back = at
+                    }
                     st.bars[m].voices.forEachIndexed voices@{ vi, v ->
                         if (vi > 0 && v.isEmpty()) return@voices
                         if (back > 0) l("<backup><duration>$back</duration></backup>")
@@ -235,6 +242,7 @@ object MusicXml {
                 var dyn: Dynamic? = null; var dynStaff = 0; var words: String? = null
                 var last: Pair<VoiceBuf, Int>? = null
                 val lastId = arrayOfNulls<Long>(nStaves)
+                val middle = List(nStaves) { java.util.TreeMap<Int, Clef>() }
                 for (c in me?.kids().orEmpty()) when (c.tagName) {
                     "attributes" -> {
                         c.int("divisions")?.let { div = it.coerceAtLeast(1) }
@@ -255,7 +263,8 @@ object MusicXml {
                             val cl = clef(k.str("sign"), k.int("line"), k.int("clef-octave-change") ?: 0)
                             if (cl == null) warn += "Clave não suportada no compasso ${mi + 1}"
                             else if (mi == 0 && clef0[s] == null) clef0[s] = cl
-                            else { if (cur > 0) warn += "Mudança de clave no meio do compasso ${mi + 1} movida para a barra"; clefPending[s] = cl }
+                            else if (cur == 0) clefPending[s] = cl
+                            else middle[s][cur] = cl
                         }
                     }
                     "backup" -> cur = (cur - ticks(c, div)).coerceAtLeast(0)
@@ -354,7 +363,9 @@ object MusicXml {
                     val vs = map.values.map { b -> if (b.evs.all { it.isRest && it.articulations.isEmpty() && it.dynamic == null && it.text == null }) emptyList() else fit(b.evs, maxOf(cap, measures[mi].length ?: 0), mi) }
                         .filter { it.isNotEmpty() }
                     if (vs.size > 4) warn += "Mais de quatro vozes no compasso ${mi + 1}"
-                    staves[s] += Bar(vs.take(4).ifEmpty { listOf(emptyList()) }, clefPending[s]); clefPending[s] = null
+                    // clave escrita na barra final já é a do compasso seguinte
+                    val full = measures[mi].length ?: cap; val (inside, next) = middle[s].entries.partition { it.key < full }
+                    staves[s] += Bar(vs.take(4).ifEmpty { listOf(emptyList()) }, clefPending[s], inside.map { ClefChange(it.key, it.value) }); clefPending[s] = next.lastOrNull()?.value
                 }
             }
             return Part(ids(), inst.id, name.ifBlank { inst.label }, staves.mapIndexed { i, b -> Staff(clef0[i] ?: inst.clefs.getOrElse(i) { inst.clefs[0] }, b, spans[i]) },
@@ -390,12 +401,8 @@ object MusicXml {
             return if (shift == 0) r else Pitch.ofMidi(r.midi + shift)
         }
 
-        private fun clef(sign: String?, line: Int?, oct: Int): Clef? = when (sign) {
-            "G" -> if (oct == -1) Clef.TREBLE_8VB else if (oct == 0) Clef.TREBLE else null
-            "F" -> if (oct == 0 || oct == -1) Clef.BASS else null
-            "C" -> if (line == 4) Clef.TENOR else if (line == 3 || line == null) Clef.ALTO else null
-            "percussion" -> Clef.PERCUSSION
-            else -> null
+        private fun clef(sign: String?, line: Int?, oct: Int): Clef? = Sign.entries.firstOrNull { it.xml == sign }?.let { s ->
+            if (s == Sign.PERCUSSION) Clef.PERCUSSION else if ((line ?: s.usual) !in 1..5 || oct !in -1..1) null else Clef(s, line ?: s.usual, oct)
         }
 
         private fun pick(name: String, iname: String, prog: Int, semis: Int, staves: Int, perc: Boolean): Instrument {

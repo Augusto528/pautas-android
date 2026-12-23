@@ -1,6 +1,9 @@
 package app.pautas.core
 
 import app.pautas.core.edit.*
+import app.pautas.core.io.Library
+import app.pautas.core.layout.Engraver
+import app.pautas.core.playback.Performance
 import app.pautas.core.model.*
 import kotlin.test.*
 
@@ -98,5 +101,33 @@ class EditsTest {
         assertEquals(Pitch(3, 4, 1), s.v(0)[0].notes[0].pitch)
         assertEquals(Pitch(3, 5, 1), ed.transpose(s, setOf(s.v(0)[0].id), 12).v(0)[0].notes[0].pitch)
         assertEquals(67, ed.transpose(s, setOf(s.v(0)[0].id), 1).v(0)[0].notes[0].pitch.midi)
+    }
+
+    @Test fun `clave no meio do compasso muda a posicao e guarda o som`() {
+        val ids = Ids(); val ed = Edits(ids); var s = ed.newScore("", "", listOf("cello"), bars = 4).fill(0, 0, listOf("c3:q d3:q e3:q f3:q", "g3:h a3:h"), ids)
+        val sound = Performance.of(s).notes.map { it.key to it.start }
+        s = ed.setClef(s, 0, 0, 0, Clef(Sign.C, 1), 2 * TPQ)
+        val st = s.parts[0].staves[0]
+        assertEquals(listOf(Clef.BASS, Clef.BASS, Clef(Sign.C, 1)), listOf(st.clefAt(0, 0), st.clefAt(0, TPQ), st.clefAt(0, 2 * TPQ))); assertEquals(Clef(Sign.C, 1), st.clefs[3])
+        assertEquals(sound, Performance.of(s).notes.map { it.key to it.start })
+        val l = Engraver(s).layout(); val y = l.systems[0].staves[0].y
+
+        assertEquals((st.clefs[1].top - Pitch(3, 3).diatonic) / 2f + y, l.events[s.bar(0, 0, 0).voices[0][3].id]!!.heads[0].y)
+        val c = l.clefs.single { it.tick == 2 * TPQ }; assertTrue(c.x > l.events[s.bar(0, 0, 0).voices[0][1].id]!!.x && c.x + 2 < l.events[s.bar(0, 0, 0).voices[0][2].id]!!.x)
+        assertSame(c, l.clefHit(0, c.x + 1, y + 2)); assertEquals(Clef.BASS, l.clefAt(l.systems[0], l.systems[0].staves[0], c.x - .5f)); assertEquals(c.clef, l.clefAt(l.systems[0], l.systems[0].staves[0], c.x + 3))
+        assertEquals(s, Library.decode(Library.encode(s)))
+        // a fórmula nova leva a clave junto com a música
+        val t = ed.setTime(s, 0, TimeSig(3, 8)).parts[0].staves[0]
+        assertEquals(listOf(1 to TPQ / 2), t.bars.flatMapIndexed { m, b -> b.changes.map { m to it.tick } })
+        assertEquals(Clef.TREBLE, ed.setClef(s, 0, 0, 2, Clef.TREBLE, TPQ).let { ed.setTime(it, 2, TimeSig(1, 4)) }.parts[0].staves[0].clefs.last())
+        assertEquals(st.copy(bars = st.bars.map { it.copy(changes = emptyList()) }), ed.removeClef(s, 0, 0, 0, 2 * TPQ).parts[0].staves[0])
+        assertEquals(Clef(Sign.C, 1), ed.deleteMeasures(s, 0, 0).parts[0].staves[0].clefs[0])
+        assertFailsWith<EditException> { ed.setClef(s, 0, 0, 0, Clef.BASS, 4 * TPQ) }
+    }
+
+    @Test fun `arquivo antigo abre com as mesmas claves`() {
+        val ids = Ids(); val s = Edits(ids).newScore("", "", listOf("viola", "guitar", "drums"), bars = 1); val text = Library.encode(s)
+        for (n in listOf("ALTO", "TREBLE_8VB", "PERCUSSION")) assertTrue("\"clef\":\"$n\"" in text, n)
+        assertEquals(s, Library.decode(text)); assertFailsWith<java.io.IOException> { Library.decode(text.replace("ALTO", "H9")) }
     }
 }
