@@ -1,0 +1,270 @@
+package app.pautas.core.recognition
+
+import app.pautas.core.edit.EditException
+import app.pautas.core.edit.Edits
+import app.pautas.core.layout.EventPos
+import app.pautas.core.layout.Layout
+import app.pautas.core.layout.MeasurePos
+import app.pautas.core.layout.StaffPos
+import app.pautas.core.layout.SystemPos
+import app.pautas.core.model.*
+import kotlin.math.abs
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.roundToInt
+
+/** [rejected]: índices dos traços não aproveitados. [message]: motivo, quando houver. */
+class InkResult(val score: Score, val rejected: List<Int>, val message: String?, val added: Set<Long>, val labels: List<String>)
+
+/** Converte tinta em edições da partitura usando o contexto musical (pauta, compasso, notas vizinhas). */
+class InkInterpreter(private val edits: Edits, private val newId: () -> Long, net: SymbolNet = SymbolNet.default) {
+    private val segmenter = Segmenter(net)
+
+    /** Nota ou pausa nova, ainda fora da partitura. */
+    private class New(val f: Found, val base: Base, val x: Float, val headY: Float?, val up: Boolean, val stemX: Float) {
+        var dots = 0
+        var flags = 0
+        var id = 0L
+        val alters = mutableListOf<Pair<Float, Int>>()
+        val arts = mutableSetOf<Articulation>()
+        val extra = mutableListOf<Pair<Float, Found>>()     // outras cabeças do acorde
+        var failed = false
+    }
+
+    fun apply(score: Score, layout: Layout, page: Int, strokes: List<Stroke>, voice: Int = 0): InkResult {
+        if (strokes.isEmpty() || layout.systems.none { it.page == page }) return InkResult(score, strokes.indices.toList(), null, emptySet(), emptyList())
+        fun top(y: Float) = layout.staffAt(page, y)!!.second.y
+        val onPage = layout.events.values.filter { it.page == page }
+
+        // Rabiscar por cima de notas apaga.
+        if (strokes.size == 1) scratch(strokes[0], onPage)?.let { ids -> return InkResult(edits.delete(score, ids), emptyList(), null, emptySet(), listOf("Scratch")) }
+
+        val anchors = onPage.filter { it.stemX != null && score.event(it.loc).dur.base.ordinal >= Base.QUARTER.ordinal }
+            .map { StemAnchor(it.id, it.stemX!!, it.tipY, if (it.up) it.bottom else it.top) }
+        val (st, found) = segmenter.segment(strokes, anchors, ::top)
+        // Traços podem ter sido divididos; mapeia de volta para os originais.
+        val origin = run { var i = 0; st.map { s -> while (i < strokes.size && strokes[i] !== s && !(s.x0 >= strokes[i].x0 && s.x1 <= strokes[i].x1 && s.y0 >= strokes[i].y0 && s.y1 <= strokes[i].y1)) i++; i.coerceAtMost(strokes.lastIndex) } }
+
+        var out = score
+        var message: String? = null
+        val rejected = mutableListOf<Found>()
+        val touched = mutableSetOf<Long>()
+        fun attempt(f: Found, block: () -> Unit) {
+            try { block() } catch (e: EditException) { message = e.message; rejected += f }
+        }
+
+        // ---- 1. notas e pausas novas ----
+        val news = mutableListOf<New>()
+        val loose = mutableListOf<Found>()
+        for (f in found) {
+            val base = NOTE[f.kind]; val rest = REST[f.kind]
+            when {
+                base != null && f.kind != "Whole-Note" -> {
+                    val sh = HeadFinder.find(f.strokes.map { st[it] }, base.flags > 0)
+                    news += New(f, base, sh.headX, sh.headY, sh.up, if (sh.up) f.x1 else f.x0).also { it.flags = base.flags }
+                }
+                f.kind == "Whole-Note" || f.kind == "Notehead" -> loose += f
+                f.kind == "Whole-Half-Rest" -> {
+                    val y = f.cy - top(f.cy)
+                    news += New(f, if (y < 1.5f) Base.WHOLE else Base.HALF, f.cx, null, true, f.cx)
+                }
+                rest != null -> news += New(f, rest, f.cx, null, true, f.cx)
+            }
+        }
+        for (f in loose) {
+            // cabeça avulsa: entra no acorde da haste vizinha ou vale como semibreve/semínima
+            val host = news.filter { it.headY != null && it.base != Base.WHOLE && abs(it.x - f.cx) < 1.3f && f.cy > it.f.y0 - 1.2f && f.cy < it.f.y1 + 1.2f }.minByOrNull { abs(it.x - f.cx) }
+                ?: news.filter { it.f.kind == f.kind && abs(it.x - f.cx) < .9f && abs(it.headY!! - f.cy) < 8 }.minByOrNull { abs(it.x - f.cx) }
+            if (host != null) host.extra += f.cy to f
+            else news += New(f, if (f.kind == "Notehead") Base.QUARTER else Base.WHOLE, f.cx, f.cy, true, f.cx)
+        }
+        fun New.heads() = listOfNotNull(headY) + extra.map { it.first }
+
+        fun nearestOld(x: Float, y: Float, dx: Float, rests: Boolean = false) = onPage.filter { (rests || it.heads.isNotEmpty()) && abs(it.x + .6f - x) < dx && y > it.top - 5 && y < it.bottom + 5 }
+            .minByOrNull { abs(it.x + .6f - x) + if (y < it.top - 2.5f || y > it.bottom + 2.5f) 1f else 0f }
+        fun nearestNew(x: Float, y: Float, dx: Float, rests: Boolean = false) = news.filter { (rests || it.headY != null) && abs(it.x - x) < dx && y > it.f.y0 - 5 && y < it.f.y1 + 5 }.minByOrNull { abs(it.x - x) }
+
+        // ---- 2. modificadores de notas novas ----
+        val later = mutableListOf<Found>()
+        for (f in found) {
+            if (NOTE[f.kind] != null || REST[f.kind] != null || f.kind == "Notehead" || f.kind == "Whole-Half-Rest") continue
+            when (f.kind) {
+                Found.BEAM -> {
+                    val hit = news.filter { it.headY != null && it.stemX > f.x0 - .9f && it.stemX < f.x1 + .9f && f.cy > it.f.y0 - 2.5f && f.cy < it.f.y1 + 2.5f }
+                    hit.forEach { it.flags++ }
+                    val olds = anchors.filter { it.x > f.x0 - .9f && it.x < f.x1 + .9f && f.cy > min(it.tipY, it.headY) - 1.5f && f.cy < max(it.tipY, it.headY) + 1.5f }
+                    if (hit.isEmpty() && olds.isEmpty()) rejected += f
+                    attempt(f) { for (a in olds) edits.find(out, a.id)?.let { l -> val d = out.event(l).dur
+                        d.base.shorter?.takeIf { d.base.ordinal >= Base.QUARTER.ordinal }?.let { out = edits.setDuration(out, a.id, it, d.dots); touched += a.id } } }
+                }
+                "Sharp", "Flat", "Natural", "Double-Sharp" -> {
+                    val y = if (f.kind == "Flat") f.y1 - min(.7f, (f.y1 - f.y0) * .3f) else f.cy
+                    val n = news.filter { n -> n.x - f.x1 > -.4f && n.x - f.x1 < 3f && n.heads().any { abs(it - y) < 1.1f } }.minByOrNull { it.x }
+                    val alter = ALTER.getValue(f.kind)
+                    val o = onPage.filter { it.heads.isNotEmpty() && it.x - f.x1 > -.6f && it.x - f.x1 < 3f && it.heads.any { h -> abs(h.y - y) < 1.1f } }.minByOrNull { it.x }
+                    if (n != null && (o == null || n.x <= o.x)) n.alters += y to alter
+                    else if (o != null) { out = edits.setAlter(out, setOf(o.id), alter, o.heads.minBy { abs(it.y - y) }.diatonic); touched += o.id }
+                    else rejected += f
+                }
+                "Dot" -> {
+                    val n = news.filter { n -> f.cx - n.x > .4f && f.cx - n.x < 2.8f && (n.headY == null || n.heads().any { abs(it - f.cy) < .95f }) }.maxByOrNull { it.x }
+                    val o = onPage.filter { f.cx - it.x > 1.2f && f.cx - it.right < 1.6f && (if (it.heads.isEmpty()) abs(f.cy - (it.top + it.bottom) / 2) < 1.6f else it.heads.any { h -> abs(h.y - f.cy) < .95f }) }.maxByOrNull { it.x }
+                    val an = nearestNew(f.cx, f.cy, .8f); val ao = nearestOld(f.cx, f.cy, .8f)
+                    when {
+                        n != null && (o == null || n.x >= o.x) -> n.dots++
+                        o != null -> attempt(f) { val d = out.event(edits.find(out, o.id)!!).dur; out = edits.setDuration(out, o.id, d.base, d.dots + 1); touched += o.id }
+                        an != null -> an.arts += Articulation.STACCATO
+                        ao != null -> { out = edits.toggleArticulation(out, setOf(ao.id), Articulation.STACCATO); touched += ao.id }
+                        else -> rejected += f
+                    }
+                }
+                "Accent", "Marcato", "Fermata", Found.LINE -> {
+                    // linha curta: tenuto perto da cabeça; suplementar (ignorada) se cruza a cabeça ou fica entre ela e a pauta
+                    val a = when (f.kind) { "Accent" -> Articulation.ACCENT; "Marcato" -> Articulation.MARCATO; "Fermata" -> Articulation.FERMATA; else -> Articulation.TENUTO }
+                    val rests = a == Articulation.FERMATA
+                    val n = nearestNew(f.cx, f.cy, 1.5f, rests); val o = nearestOld(f.cx, f.cy, 1.5f, rests)
+                    if (f.kind == Found.LINE) {
+                        val ys = n?.heads() ?: o?.heads?.map { it.y }
+                        val s = top(f.cy)
+                        val ledger = ys != null && (f.cy < s - .5f || f.cy > s + 4.5f) && ys.any { h -> abs(h - f.cy) < .45f || (if (f.cy < s) h < f.cy else h > f.cy) }
+                        if (ys == null) { rejected += f; continue }
+                        if (ledger) continue
+                    }
+                    if (n != null && (o == null || abs(n.x - f.cx) <= abs(o.x + .6f - f.cx))) n.arts += a
+                    else if (o != null) { out = edits.toggleArticulation(out, setOf(o.id), a); touched += o.id }
+                    else rejected += f
+                }
+                else -> later += f
+            }
+        }
+
+        // ---- 3. inserção, compasso a compasso, da esquerda para a direita ----
+        fun measureAt(x: Float, y: Float): Triple<SystemPos, StaffPos, MeasurePos> {
+            val (sys, sp) = layout.staffAt(page, y)!!
+            return Triple(sys, sp, sys.measures.lastOrNull { it.x0 <= x } ?: sys.measures[0])
+        }
+        for ((_, group) in news.groupBy { n -> measureAt(n.x, n.headY ?: n.f.cy).let { (_, sp, m) -> Triple(sp.part, sp.staff, m.index) } }) {
+            // Sinais que caem no fim de um compasso alteram os índices, por isso tudo é relido de [out].
+            for (n in group.sortedBy { it.x }) {
+                val (_, sp, mp) = measureAt(n.x, n.headY ?: n.f.cy)
+                val clefTop = out.parts[sp.part].staves[sp.staff].clefs[mp.index].top
+                fun pitch(y: Float, l: Loc): Pitch {
+                    val d = clefTop - ((y - sp.y) * 2).roundToInt()
+                    val a = n.alters.minByOrNull { abs(it.first - y) }?.takeIf { abs(it.first - y) < 1.1f }?.second
+                    return Pitch.ofDiatonic(d, a ?: edits.defaultAlter(out, l, d))
+                }
+                attempt(n.f) {
+                    val l0 = Loc(sp.part, sp.staff, mp.index, voice, 0)
+                    val evs = out.voice(l0)
+                    // coluna já ocupada por nota: acrescenta ao acorde
+                    val same = if (n.headY == null) null else evs.firstOrNull { e -> !e.isRest && layout.events[e.id]?.let { abs(it.x + .6f - n.x) < .95f } == true }
+                        ?: group.firstOrNull { it.id != 0L && it.headY != null && abs(it.x - n.x) < .8f && it !== n }?.let { g -> evs.firstOrNull { it.id == g.id } }
+                    if (same != null) {
+                        val l = l0.copy(index = evs.indexOf(same))
+                        for (y in n.heads()) out = edits.toggleNote(out, same.id, pitch(y, l))
+                        n.id = same.id; touched += same.id
+                        return@attempt
+                    }
+                    val index = evs.indexOfLast { e -> (layout.events[e.id]?.takeIf { it.loc.measure == mp.index }?.let { it.x + .6f } ?: news.firstOrNull { it.id == e.id }?.x ?: Float.MAX_VALUE) < n.x } + 1
+                    val l = l0.copy(index = index)
+                    val base = if (n.headY == null) n.base else Base.entries.getOrNull(max(n.base.ordinal, if (n.flags > 0) Base.QUARTER.ordinal + n.flags else 0)) ?: Base.N64
+                    val dots = min(n.dots, 2).coerceAtMost(Base.N64.ordinal - base.ordinal)
+                    val notes = n.heads().map { Note(pitch(it, l)) }.distinctBy { it.pitch.diatonic }.sortedBy { it.pitch }
+                    val e = Event(newId(), Duration(base, dots), notes, n.arts.toSet())
+                    out = edits.insert(out, l, e)
+                    n.id = e.id; touched += e.id
+                }
+                if (n.id == 0L) n.failed = true
+            }
+        }
+
+        // ---- 4. sinais que dependem de notas já inseridas ou do compasso ----
+        fun nearest(x: Float, y: Float, dx: Float, rests: Boolean = true): Long? {
+            val a = news.filter { it.id != 0L && (rests || it.headY != null) && abs(y - (it.headY ?: it.f.cy)) < 9 }.map { it.id to abs(it.x - x) }
+            val b = onPage.filter { (rests || it.heads.isNotEmpty()) && y > it.top - 6 && y < it.bottom + 6 }.map { it.id to abs(it.x + .6f - x) }
+            return (a + b).filter { it.second < dx }.minByOrNull { it.second }?.first
+        }
+        val letters = later.filter { it.kind.startsWith("Letter-") }.sortedBy { it.x0 }.toMutableList()
+        while (letters.isNotEmpty()) {
+            val word = mutableListOf(letters.removeAt(0))
+            while (true) { val nx = letters.firstOrNull { it.x0 - word.last().x1 < 1.3f && abs(it.cy - word.last().cy) < 1.8f } ?: break; word += nx; letters -= nx }
+            val s = word.joinToString("") { it.kind.takeLast(1) }
+            val d = Dynamic.entries.firstOrNull { it.name == s }
+            val id = nearest(word[0].cx, word[0].cy, 3f)
+            if (d != null && id != null) { out = edits.setDynamic(out, setOf(id), d); touched += id } else rejected += word
+        }
+        for (f in later) attempt(f) {
+            val (_, sp, mp) = measureAt(f.cx, f.cy)
+            when (f.kind) {
+                Found.ARC -> {
+                    val a = nearest(f.x0, f.cy, 1.8f, false); val b = nearest(f.x1, f.cy, 1.8f, false)
+                    if (a == null || b == null || a == b) { rejected += f; return@attempt }
+                    val la = edits.find(out, a)!!; val lb = edits.find(out, b)!!
+                    val ea = out.event(la); val eb = out.event(lb)
+                    val adjacent = la.copy(index = la.index + 1) == lb || lb.index == 0 && lb.measure == la.measure + 1 && la.index == out.voice(la).lastIndex
+                    if (adjacent && ea.notes.any { n -> eb.notes.any { it.pitch == n.pitch } }) out = edits.toggleTie(out, setOf(a))
+                    else out = edits.toggleSpan(out, setOf(a, b), SpanType.SLUR)
+                }
+                Found.CRESC, Found.DIM -> {
+                    val a = nearest(f.x0, f.cy, 4f); val b = nearest(f.x1, f.cy, 4f)
+                    if (a == null || b == null || a == b) { rejected += f; return@attempt }
+                    out = edits.toggleSpan(out, setOf(a, b), if (f.kind == Found.CRESC) SpanType.CRESCENDO else SpanType.DIMINUENDO)
+                }
+                "Digit-3" -> {
+                    val mid = nearest(f.cx, f.cy, 2f) ?: run { rejected += f; return@attempt }
+                    val l = edits.find(out, mid)!!; val v = out.voice(l)
+                    // o grupo de três figuras cujo centro está sob o algarismo
+                    val ok = listOf(l.index - 1, l.index, l.index - 2).filter { it >= 0 }.any { s -> (1..3).reversed().any { n ->
+                        s + n <= v.size && runCatching { edits.toggleTuplet(out, v.subList(s, s + n).map { it.id }.toSet(), 3, 2) }.getOrNull()?.also { out = it } != null } }
+                    if (!ok) throw EditException("Não encontrei três figuras iguais para a tercina")
+                }
+                "G-Clef", "F-Clef", "C-Clef" -> {
+                    val c = when (f.kind) { "G-Clef" -> if (out.parts[sp.part].staves[sp.staff].clef == Clef.TREBLE_8VB) Clef.TREBLE_8VB else Clef.TREBLE; "F-Clef" -> Clef.BASS; else -> if (f.cy - sp.y < 1.5f) Clef.TENOR else Clef.ALTO }
+                    out = edits.setClef(out, sp.part, sp.staff, target(f, mp, layout, sp, out), c)
+                }
+                "Barline" -> {
+                    if (mp.index == out.measures.size - 1) out = edits.addMeasures(out, out.measures.size)
+                    else if (min(abs(f.cx - mp.x1), abs(f.cx - mp.x0)) < 1.5f) {
+                        val m = if (abs(f.cx - mp.x1) < 1.5f) mp.index else mp.index - 1
+                        if (m >= 0) out = edits.editMeasure(out, m) { it.copy(barline = if (it.barline == Barline.DOUBLE) Barline.NORMAL else Barline.DOUBLE) }
+                    } else throw EditException("Já existe uma barra no fim deste compasso")
+                }
+                else -> {
+                    val t = when (f.kind) { "Common-Time" -> TimeSig(4, 4, true); "Cut-Time" -> TimeSig(2, 2, true)
+                        else -> f.kind.removeSuffix("-Time").split("-").mapNotNull { it.toIntOrNull() }.takeIf { it.size == 2 && f.kind.endsWith("-Time") }?.let { TimeSig(it[0], it[1]) } }
+                    if (t != null) out = edits.setTime(out, target(f, mp, layout, sp, out), t)
+                    else if (!f.kind.startsWith("Letter-")) rejected += f
+                }
+            }
+        }
+        val bad = rejected.flatMap { it.strokes }.map { origin[it] }.toSet() +
+            news.filter { it.failed }.flatMap { n -> n.f.strokes + n.extra.flatMap { it.second.strokes } }.map { origin[it] }
+        if (bad.isNotEmpty() && message == null) message = "Não reconheci parte da escrita"
+        return InkResult(out, bad.sorted(), message, touched, found.map { it.kind })
+    }
+
+    /** Sinal escrito depois da música do compasso vale para o compasso seguinte. */
+    private fun target(f: Found, mp: MeasurePos, layout: Layout, sp: StaffPos, s: Score): Int {
+        val after = s.bar(sp.part, sp.staff, mp.index).voices.flatten().any { e -> layout.events[e.id]?.let { it.loc.measure == mp.index && it.x < f.cx } == true }
+        return if (after && f.cx > (mp.contentX + mp.x1) / 2 && mp.index + 1 < s.measures.size) mp.index + 1 else mp.index
+    }
+
+    private fun scratch(s: Stroke, evs: List<EventPos>): Set<Long>? {
+        if (s.w < 2.2f || s.length < s.w * 4) return null
+        var turns = 0; var dir = 0; var ext = s.xs[0]
+        for (x in s.xs) {
+            if (dir >= 0 && x > ext || dir <= 0 && x < ext) { if (dir == 0) dir = if (x > ext) 1 else -1; ext = x }
+            else if (abs(x - ext) > .8f) { turns++; dir = -dir; ext = x }
+        }
+        if (turns < 5) return null
+        return evs.filter { e -> if (e.heads.isEmpty()) e.x + .6f in s.x0..s.x1 && (e.top + e.bottom) / 2 in s.y0 - .5f..s.y1 + .5f
+            else e.heads.any { it.x + .6f in s.x0..s.x1 && it.y in s.y0 - .5f..s.y1 + .5f } }.map { it.id }.toSet().ifEmpty { null }
+    }
+
+    private companion object {
+        val NOTE = mapOf("Whole-Note" to Base.WHOLE, "Half-Note" to Base.HALF, "Quarter-Note" to Base.QUARTER, "Eighth-Note" to Base.EIGHTH,
+            "Sixteenth-Note" to Base.N16, "Thirty-Two-Note" to Base.N32, "Sixty-Four-Note" to Base.N64)
+        val REST = mapOf("Quarter-Rest" to Base.QUARTER, "Eighth-Rest" to Base.EIGHTH, "Sixteenth-Rest" to Base.N16, "Thirty-Two-Rest" to Base.N32, "Sixty-Four-Rest" to Base.N64)
+        val ALTER = mapOf("Sharp" to 1, "Flat" to -1, "Natural" to 0, "Double-Sharp" to 2)
+    }
+}
