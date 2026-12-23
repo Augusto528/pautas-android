@@ -6,7 +6,16 @@ trap 'adb logcat -d > tablet/logcat.txt || true; adb pull /sdcard/Download/pauta
 adb shell settings put secure immersive_mode_confirmations confirmed
 adb logcat -c
 
-./gradlew :app:connectedDebugAndroidTest --console=plain
+./gradlew :app:connectedDebugAndroidTest --console=plain || {
+  python3 - <<'P'
+import glob, xml.etree.ElementTree as E
+for f in glob.glob("app/build/outputs/androidTest-results/connected/**/TEST-*.xml", recursive=True):
+    for t in E.parse(f).iter("testcase"):
+        for x in t.iter("failure"): print("FALHOU", t.get("name"), "\n".join(x.text.splitlines()[:25]))
+P
+  adb logcat -d -s PautasTest AndroidRuntime
+  exit 1
+}
 adb logcat -d -s PautasTest
 
 # O APK de distribuição é reduzido pelo R8: confere que abre, cria, reconhece o toque e toca sem cair.
