@@ -240,6 +240,7 @@ class EditorModel(context: Context, private val library: Library, val id: String
             // penStart cancela este trabalho; aqui a caneta está parada e a partitura não mudou
             if (d.score !== score) { schedule(); return@launch }
             pending.removeAll(fresh.toSet()); rejected.clear(); r.rejected.mapTo(rejected) { batch[it] }
+            interpreter.accept(r)
             if (r.score !== d.score) edit { r.score }
             r.message?.let { messages.trySend(it) }
             if (pending.isNotEmpty()) schedule()

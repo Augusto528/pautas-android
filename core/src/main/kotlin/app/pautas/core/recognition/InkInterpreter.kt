@@ -14,18 +14,23 @@ import kotlin.math.min
 import kotlin.math.roundToInt
 
 /** [rejected]: índices dos traços não aproveitados. [message]: motivo, quando houver. */
-class InkResult(val score: Score, val rejected: List<Int>, val message: String?, val added: Set<Long>, val labels: List<String>)
+class InkResult(val score: Score, val rejected: List<Int>, val message: String?, val added: Set<Long>, val labels: List<String>, val hand: Float? = null, val written: Map<Long, Written> = emptyMap())
+
+/** Onde a caneta pôs uma nota. */
+class Written(val page: Int, val x: Float, val y: Float)
 
 /** Converte tinta em edições da partitura usando o contexto musical (pauta, compasso, notas vizinhas). */
 class InkInterpreter(private val edits: Edits, private val newId: () -> Long, net: SymbolNet = SymbolNet.default) {
     private val segmenter = Segmenter(net)
 
     /** Tamanho da letra de quem escreve; 1 = haste de 3,5 espaços. Ajusta as distâncias aceitas. */
-    private var hand = 1f
+    @Volatile private var knownHand = 1f
 
     /** Onde a caneta pôs as últimas notas: o espaçamento as move, mas o ponto e a haste ainda vêm no lugar escrito. */
-    private class Written(val page: Int, val x: Float, val y: Float)
-    private var last = emptyMap<Long, Written>()
+    @Volatile private var last = emptyMap<Long, Written>()
+
+    /** Avisa que [r] entrou na partitura; um resultado abandonado, porque a caneta voltou a escrever, não conta. */
+    fun accept(r: InkResult) { r.hand?.let { knownHand = it }; if (r.written.isNotEmpty()) last = r.written }
 
     /** Nota ou pausa nova, ainda fora da partitura. */
     private class New(val f: Found, val base: Base, val x: Float, val headY: Float?, val up: Boolean, val stemX: Float) {
@@ -49,7 +54,7 @@ class InkInterpreter(private val edits: Edits, private val newId: () -> Long, ne
         val anchors = onPage.filter { it.stemX != null && score.event(it.loc).dur.base.ordinal >= Base.QUARTER.ordinal }
             .map { StemAnchor(it.id, it.stemX!!, it.tipY, if (it.up) it.bottom else it.top) }
         val (st, raw) = segmenter.segment(strokes, anchors, ::top)
-        val joined = join(raw)
+        val joined = join(raw); val last = last; var hand = knownHand
         joined.mapNotNull { f -> when (f.kind) { "Quarter-Note", "Half-Note" -> (f.y1 - f.y0) / 3.5f; "Whole-Note" -> (f.x1 - f.x0) / 1.45f; else -> null } }.sorted()
             .let { if (it.isNotEmpty()) hand = it[it.size / 2].coerceIn(.7f, 2.5f) }
 
@@ -268,11 +273,11 @@ class InkInterpreter(private val edits: Edits, private val newId: () -> Long, ne
                 }
             }
         }
-        news.filter { it.id != 0L }.takeIf { it.isNotEmpty() }?.let { l -> last = l.associate { it.id to Written(page, it.x, it.headY ?: it.f.cy) } }
+        val written = news.filter { it.id != 0L }.associate { it.id to Written(page, it.x, it.headY ?: it.f.cy) }
         val bad = rejected.flatMap { it.strokes }.map { origin[it] }.toSet() +
             news.filter { it.failed }.flatMap { n -> n.f.strokes + n.extra.flatMap { it.second.strokes } }.map { origin[it] }
         if (bad.isNotEmpty() && message == null) message = "Não reconheci parte da escrita"
-        return InkResult(out, bad.sorted(), message, touched, found.map { it.kind })
+        return InkResult(out, bad.sorted(), message, touched, found.map { it.kind }, hand, written)
     }
 
     /** Sinal escrito depois da música do compasso vale para o compasso seguinte. */

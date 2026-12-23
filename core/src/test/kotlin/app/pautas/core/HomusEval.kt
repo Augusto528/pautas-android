@@ -73,7 +73,7 @@ class HomusEval {
                 val ip = InkInterpreter(ed, ids)
                 var kinds: List<String>
                 if (mode == "só" || mode == "ponto") ip.apply(s, l, 0, if (mode == "só") ink else ink + dot).let { s = it.score; kinds = it.labels }
-                else { val a = ip.apply(s, l, 0, ink); val b = ip.apply(a.score, Engraver(a.score).layout(), 0, a.rejected.map { ink[it] } + dot); s = b.score; kinds = a.labels + b.labels }
+                else { val a = ip.apply(s, l, 0, ink); ip.accept(a); val b = ip.apply(a.score, Engraver(a.score).layout(), 0, a.rejected.map { ink[it] } + dot); s = b.score; kinds = a.labels + b.labels }
                 val v = s.bar(0, 0, 0).voices[0].filter { !it.isRest }
                 n++
                 if (v.size == 1 && v[0].dur == Duration(base, if (mode == "só") 0 else 1) && v[0].notes.size == 1) ok++ else (kinds.joinToString("+") + " " + v.joinToString(" ") { it.dur.base.name + ".".repeat(it.dur.dots) + "x" + it.notes.size }).let { got[it] = (got[it] ?: 0) + 1 }

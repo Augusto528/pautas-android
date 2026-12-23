@@ -29,7 +29,7 @@ class InkTest {
     private fun half(x: Float, y: Float) = listOf(ring(x, y, .65f, .45f), path(x + .65f to y, x + .68f to y - 3.4f))
 
     private val ink = InkInterpreter(ed, ids)
-    private fun write(vararg st: List<Stroke>): InkResult = ink.apply(s, l, 0, st.toList().flatten()).also { s = it.score; l = Engraver(s).layout() }
+    private fun write(vararg st: List<Stroke>): InkResult = ink.apply(s, l, 0, st.toList().flatten()).also { ink.accept(it); s = it.score; l = Engraver(s).layout() }
     private fun show(m: Int, p: Int = 0) = s.bar(p, 0, m).voices[0].joinToString(" ") { e -> (if (e.isRest) "r" else e.notes.joinToString("+") { n -> "cdefgab"[n.pitch.step] + (when (n.pitch.alter) { 1 -> "#"; -1 -> "b"; else -> "" }) + n.pitch.octave + if (n.tie) "~" else "" }) + ":" + e.dur.base.name + ".".repeat(e.dur.dots) }
     private fun pos(m: Int, i: Int) = l.events[s.bar(0, 0, m).voices[0][i].id]!!
 
@@ -57,6 +57,20 @@ class InkTest {
         val n = pos(1, 0); write(tap(n.x + 1.9f, y + 1.3f)); assertEquals("c5:HALF.", show(1))   // e também no lugar novo
         s = s.fill(0, 0, listOf("", "", "g4:q r:q"), ids); l = Engraver(s).layout()
         val r = pos(2, 1); write(tap(r.x + 1.9f, y + 1.6f)); assertEquals("g4:QUARTER r:QUARTER.", show(2))
+    }
+
+    @Test fun `pausas em qualquer ponto da escrita dao o mesmo resultado`() {
+        val blank = s; val a = x(0) + .5f
+        val all = listOf(quarter(a, y + 3), quarter(a + 4, y + 2.5f), half(a + 8, y + 1.5f)).flatten()
+        val wrong = (0 until 32).mapNotNull { mask ->
+            s = blank; l = Engraver(s).layout(); val ink = InkInterpreter(ed, ids); var batch = listOf<Stroke>(); val log = mutableListOf<String>()
+            all.forEachIndexed { i, st ->
+                batch = batch + st
+                if (i == 5 || mask shr i and 1 == 1) { val r = ink.apply(s, l, 0, batch); ink.accept(r); log += r.labels.joinToString("+"); batch = r.rejected.map { batch[it] }; s = r.score; l = Engraver(s).layout() }
+            }
+            show(0).takeIf { it != "g4:QUARTER a4:QUARTER c5:HALF" || batch.isNotEmpty() }?.let { "$mask: $it, sobrou ${batch.size} $log" }
+        }
+        assertEquals(emptyList(), wrong)
     }
 
     @Test fun `compasso cheio recusa e devolve o traco`() {
