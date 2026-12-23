@@ -121,7 +121,8 @@ private fun UpdateCard(r: Release, progress: Float?, install: () -> Unit) = Card
     Row(Modifier.padding(horizontal = 20.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
             Text("Versão ${r.version} disponível", style = MaterialTheme.typography.titleMedium)
-            Text(r.notes.ifEmpty { "Suas partituras continuam no tablet." }, style = MaterialTheme.typography.bodySmall, maxLines = 4, overflow = TextOverflow.Ellipsis)
+            if (r.notes.isNotEmpty()) Text(r.notes, style = MaterialTheme.typography.bodySmall, maxLines = 5, overflow = TextOverflow.Ellipsis)
+            Text("O Pautas fecha ao terminar; abra de novo. Suas partituras continuam no tablet.", style = MaterialTheme.typography.bodySmall)
         }
         Spacer(Modifier.width(16.dp))
         Button(install, enabled = progress == null) { Text(when { progress == null -> "Atualizar"; progress < 1f -> "Baixando ${(progress * 100).toInt()}%"; else -> "Instalando" }) }

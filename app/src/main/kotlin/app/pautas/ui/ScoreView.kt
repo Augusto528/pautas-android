@@ -316,7 +316,7 @@ class ScoreView(context: Context, private val model: EditorModel) : FrameLayout(
     }
 
     private fun erase(p: Pt) {
-        model.hit(p.page, p.x, p.y)?.let { erased += it }
+        model.hit(p.page, p.x, p.y, .8f)?.let { erased += it }
         fun near(s: PageStroke) = s.page == p.page && s.stroke.xs.indices.any { abs(s.stroke.xs[it] - p.x) < .8f && abs(s.stroke.ys[it] - p.y) < .8f }
         model.rejected.removeAll(::near); model.pending.removeAll(::near)
     }

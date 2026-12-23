@@ -20,6 +20,13 @@ class InkResult(val score: Score, val rejected: List<Int>, val message: String?,
 class InkInterpreter(private val edits: Edits, private val newId: () -> Long, net: SymbolNet = SymbolNet.default) {
     private val segmenter = Segmenter(net)
 
+    /** Tamanho da letra de quem escreve; 1 = haste de 3,5 espaços. Ajusta as distâncias aceitas. */
+    private var hand = 1f
+
+    /** Onde a caneta pôs as últimas notas: o espaçamento as move, mas o ponto e a haste ainda vêm no lugar escrito. */
+    private class Written(val page: Int, val x: Float, val y: Float)
+    private var last = emptyMap<Long, Written>()
+
     /** Nota ou pausa nova, ainda fora da partitura. */
     private class New(val f: Found, val base: Base, val x: Float, val headY: Float?, val up: Boolean, val stemX: Float) {
         var dots = 0
@@ -41,7 +48,22 @@ class InkInterpreter(private val edits: Edits, private val newId: () -> Long, ne
 
         val anchors = onPage.filter { it.stemX != null && score.event(it.loc).dur.base.ordinal >= Base.QUARTER.ordinal }
             .map { StemAnchor(it.id, it.stemX!!, it.tipY, if (it.up) it.bottom else it.top) }
-        val (st, found) = segmenter.segment(strokes, anchors, ::top)
+        val (st, raw) = segmenter.segment(strokes, anchors, ::top)
+        val joined = join(raw)
+        joined.mapNotNull { f -> when (f.kind) { "Quarter-Note", "Half-Note" -> (f.y1 - f.y0) / 3.5f; "Whole-Note" -> (f.x1 - f.x0) / 1.45f; else -> null } }.sorted()
+            .let { if (it.isNotEmpty()) hand = it[it.size / 2].coerceIn(.7f, 2.5f) }
+
+        /** Notas e pausas já na partitura a que um ponto em (x, y) pode pertencer, com a distância. */
+        fun dotted(x: Float, y: Float): Long? {
+            fun fits(dx: Float, dy: Float) = dx > .55f * hand && dx < 1 + 1.9f * hand && dy < .6f + .5f * hand
+            last.filter { (id, w) -> w.page == page && fits(x - w.x, abs(w.y - y)) && edits.find(score, id) != null }.minByOrNull { x - it.value.x }?.let { return it.key }
+            return onPage.filter { fits(x - it.x - .6f, if (it.heads.isEmpty()) abs(y - (it.top + it.bottom) / 2) * .6f else it.heads.minOf { h -> abs(h.y - y) }) }.maxByOrNull { it.x }?.id
+        }
+        val found = joined.let { l -> l.map { f ->
+            // borrão pequeno à direita de uma figura é ponto de aumento, não outra cabeça nem pausa
+            val small = max(f.x1 - f.x0, f.y1 - f.y0) < hand * when (f.kind) { "Notehead" -> .95f; "Whole-Half-Rest" -> 1f; "Whole-Note", "Dot" -> .8f; else -> 0f }
+            if (small && (l.any { o -> o !== f && (o.kind in NOTE || o.kind in REST) && f.cx - o.cx > .5f && f.cx - o.cx < 1 + 2.4f * hand } || dotted(f.cx, f.cy) != null)) f.named("Dot") else f
+        } }
         // Traços podem ter sido divididos; mapeia de volta para os originais.
         val origin = run { var i = 0; st.map { s -> while (i < strokes.size && strokes[i] !== s && !(s.x0 >= strokes[i].x0 && s.x1 <= strokes[i].x1 && s.y0 >= strokes[i].y0 && s.y1 <= strokes[i].y1)) i++; i.coerceAtMost(strokes.lastIndex) } }
 
@@ -107,12 +129,12 @@ class InkInterpreter(private val edits: Edits, private val newId: () -> Long, ne
                     else rejected += f
                 }
                 "Dot" -> {
-                    val n = news.filter { n -> f.cx - n.x > .4f && f.cx - n.x < 2.8f && (n.headY == null || n.heads().any { abs(it - f.cy) < .95f }) }.maxByOrNull { it.x }
-                    val o = onPage.filter { f.cx - it.x > 1.2f && f.cx - it.right < 1.6f && (if (it.heads.isEmpty()) abs(f.cy - (it.top + it.bottom) / 2) < 1.6f else it.heads.any { h -> abs(h.y - f.cy) < .95f }) }.maxByOrNull { it.x }
+                    val n = news.filter { n -> f.cx - n.x > .55f * hand && f.cx - n.x < 1 + 1.9f * hand && (n.headY == null || n.heads().any { abs(it - f.cy) < .6f + .5f * hand }) }.maxByOrNull { it.x }
+                    val o = dotted(f.cx, f.cy)
                     val an = nearestNew(f.cx, f.cy, .8f); val ao = nearestOld(f.cx, f.cy, .8f)
                     when {
-                        n != null && (o == null || n.x >= o.x) -> n.dots++
-                        o != null -> attempt(f) { val d = out.event(edits.find(out, o.id)!!).dur; out = edits.setDuration(out, o.id, d.base, d.dots + 1); touched += o.id }
+                        n != null && (o == null || n.x >= (last[o]?.x ?: layout.events.getValue(o).x)) -> n.dots++
+                        o != null -> attempt(f) { val d = out.event(edits.find(out, o)!!).dur; out = edits.setDuration(out, o, d.base, d.dots + 1); touched += o }
                         an != null -> an.arts += Articulation.STACCATO
                         ao != null -> { out = edits.toggleArticulation(out, setOf(ao.id), Articulation.STACCATO); touched += ao.id }
                         else -> rejected += f
@@ -224,8 +246,10 @@ class InkInterpreter(private val edits: Edits, private val newId: () -> Long, ne
                 }
                 "Barline" -> {
                     // haste escrita depois de uma pausa, quando a cabeça já virou nota: semibreve passa a mínima, semínima já tem haste
-                    val o = onPage.filter { e -> abs(e.x + .7f - f.cx) < 1.3f && e.heads.any { min(abs(it.y - f.y0), abs(it.y - f.y1)) < .9f } }.minByOrNull { abs(it.x + .7f - f.cx) }
-                    val old = o?.let { edits.find(out, it.id) }?.let(out::event)
+                    fun touches(x: Float, y: Float) = abs(x - f.cx) < 1.3f * max(1f, hand) && min(abs(y - f.y0), abs(y - f.y1)) < .9f * max(1f, hand)
+                    val o = last.entries.firstOrNull { (_, w) -> w.page == page && touches(w.x, w.y) }?.key
+                        ?: onPage.filter { e -> e.heads.any { touches(e.x + .7f, it.y) } }.minByOrNull { abs(it.x + .7f - f.cx) }?.id
+                    val old = o?.let { edits.find(out, it) }?.let(out::event)
                     if (old != null && (old.dur.base == Base.WHOLE || old.dur.base == Base.QUARTER)) {
                         if (old.dur.base == Base.WHOLE) out = edits.setDuration(out, old.id, Base.HALF, old.dur.dots)
                         touched += old.id; return@attempt
@@ -244,6 +268,7 @@ class InkInterpreter(private val edits: Edits, private val newId: () -> Long, ne
                 }
             }
         }
+        news.filter { it.id != 0L }.takeIf { it.isNotEmpty() }?.let { l -> last = l.associate { it.id to Written(page, it.x, it.headY ?: it.f.cy) } }
         val bad = rejected.flatMap { it.strokes }.map { origin[it] }.toSet() +
             news.filter { it.failed }.flatMap { n -> n.f.strokes + n.extra.flatMap { it.second.strokes } }.map { origin[it] }
         if (bad.isNotEmpty() && message == null) message = "Não reconheci parte da escrita"
@@ -264,8 +289,22 @@ class InkInterpreter(private val edits: Edits, private val newId: () -> Long, ne
             else if (abs(x - ext) > .8f) { turns++; dir = -dir; ext = x }
         }
         if (turns < 5) return null
-        return evs.filter { e -> if (e.heads.isEmpty()) e.x + .6f in s.x0..s.x1 && (e.top + e.bottom) / 2 in s.y0 - .5f..s.y1 + .5f
-            else e.heads.any { it.x + .6f in s.x0..s.x1 && it.y in s.y0 - .5f..s.y1 + .5f } }.map { it.id }.toSet().ifEmpty { null }
+        return evs.filter { e -> if (e.heads.isEmpty()) e.x + .6f in s.x0 + .3f..s.x1 - .3f && (e.top + e.bottom) / 2 in s.y0 - .5f..s.y1 + .5f
+            else e.heads.any { it.x + .6f in s.x0 + .3f..s.x1 - .3f && it.y in s.y0 - .5f..s.y1 + .5f } }.map { it.id }.toSet().ifEmpty { null }
+    }
+
+    /** Cabeça e haste escritas longe demais uma da outra para o agrupamento: junta a haste solta à cabeça na sua ponta. */
+    private fun join(l: List<Found>): List<Found> {
+        val out = l.toMutableList()
+        for (b in l) if (b.kind == "Barline" && b.y1 - b.y0 in 1.8f..12f) {
+            val k = ((b.y1 - b.y0) / 3.5f).coerceIn(.7f, 2.5f)
+            fun gap(f: Found) = max(f.x0 - b.cx, b.cx - f.x1)
+            fun end(f: Found) = listOf(b.y0, b.y1).any { it > f.y0 - .6f * k && it < f.y1 + .6f * k }
+            val h = out.filter { (it.kind == "Whole-Note" || it.kind == "Notehead" || it.kind == "Dot" && it.x1 - it.x0 > .35f * k && gap(it) < .3f * k) && gap(it) < .8f * k && end(it) }.minByOrNull(::gap) ?: continue
+            out -= h; out -= b
+            out += Found(if (h.kind == "Whole-Note") "Half-Note" else "Quarter-Note", h.strokes + b.strokes, min(h.p, b.p), min(h.x0, b.x0), min(h.y0, b.y0), max(h.x1, b.x1), max(h.y1, b.y1))
+        }
+        return out.sortedBy { it.x0 }
     }
 
     private companion object {

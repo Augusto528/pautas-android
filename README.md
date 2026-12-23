@@ -24,8 +24,13 @@ Cada pull request compila, roda os testes locais e repete o roteiro num emulador
 - **Editar:** toque numa nota para selecionar, dois toques para o compasso inteiro; no modo Selecionar, arraste para mudar a altura ou marcar uma área. O botão da caneta também seleciona.
 - **Compasso:** toque num compasso e em "Compasso N" para clave, armadura, fórmula, repetições, andamento e inserir ou excluir.
 
+## Atualizações
+
+O app procura a versão nova em [Releases](https://github.com/Augusto528/pautas-android/releases) quando a biblioteca abre, no máximo de hora em hora, e também ao tocar no número da versão. Para publicar: suba `versao` em `app/build.gradle.kts`, gere o APK com a chave de sempre e crie a versão `vX.Y.Z` com ele anexado. O repositório precisa continuar público para isso funcionar.
+
 ## O que ainda é provisório
 
+- Escrita em tamanhos de 0,8 a 2,3 vezes o da pauta: semibreve, mínima e semínima sozinhas acertam de 95 a 98%; ponto de aumento dado com um toque, de 89 a 98%; ponto desenhado como bolinha grande, de 73 a 93%.
 - Reconhecimento medido com escrita real de 20 pessoas fora do treino: 93,6% dos símbolos em compassos inteiros. Pausa de semínima e fusas são os pontos fracos. Dinâmicas, acentos, fermatas e tercinas nunca foram medidos com escrita real.
 - Latência da caneta não medida num tablet de verdade.
 - Ainda não há letra de música, apoggiaturas, oitavas (8va) escritas, mudança de clave no meio do compasso nem visualização em som real.

@@ -28,7 +28,8 @@ class InkTest {
     private fun quarter(x: Float, y: Float) = listOf(head(x, y), path(x + .6f to y - .1f, x + .65f to y - 3.4f))
     private fun half(x: Float, y: Float) = listOf(ring(x, y, .65f, .45f), path(x + .65f to y, x + .68f to y - 3.4f))
 
-    private fun write(vararg st: List<Stroke>): InkResult = InkInterpreter(ed, ids).apply(s, l, 0, st.toList().flatten()).also { s = it.score; l = Engraver(s).layout() }
+    private val ink = InkInterpreter(ed, ids)
+    private fun write(vararg st: List<Stroke>): InkResult = ink.apply(s, l, 0, st.toList().flatten()).also { s = it.score; l = Engraver(s).layout() }
     private fun show(m: Int, p: Int = 0) = s.bar(p, 0, m).voices[0].joinToString(" ") { e -> (if (e.isRest) "r" else e.notes.joinToString("+") { n -> "cdefgab"[n.pitch.step] + (when (n.pitch.alter) { 1 -> "#"; -1 -> "b"; else -> "" }) + n.pitch.octave + if (n.tie) "~" else "" }) + ":" + e.dur.base.name + ".".repeat(e.dur.dots) }
     private fun pos(m: Int, i: Int) = l.events[s.bar(0, 0, m).voices[0][i].id]!!
 
@@ -45,6 +46,17 @@ class InkTest {
         write(q.take(1)); assertEquals("a4:HALF c5:QUARTER", show(0))
         val at = pos(0, 1).x + .6f     // a nota se ajusta ao espaçamento; a haste vai onde ela ficou
         val r = write(quarter(at, y + 1.5f).drop(1)); assertEquals(emptyList(), r.rejected, r.message); assertEquals("a4:HALF c5:QUARTER", show(0))
+    }
+
+    @Test fun `ponto e haste valem no lugar onde a nota foi escrita, mesmo depois de ela se ajustar`() {
+        fun tap(x: Float, y: Float) = listOf(Stroke(floatArrayOf(x, x + .03f), floatArrayOf(y, y + .02f)))
+        val a = x(0) + 5; write(half(a, y + 2.5f)); assertTrue(a - pos(0, 0).x > 3)     // o espaçamento puxou a nota para a esquerda
+        write(tap(a + 1.4f, y + 2.3f)); assertEquals("a4:HALF.", show(0))
+        val b = x(1) + 5; val h = half(b, y + 1.5f); write(h.take(1)); assertEquals("c5:WHOLE", show(1))
+        write(h.drop(1)); assertEquals("c5:HALF", show(1))
+        val n = pos(1, 0); write(tap(n.x + 1.9f, y + 1.3f)); assertEquals("c5:HALF.", show(1))   // e também no lugar novo
+        s = s.fill(0, 0, listOf("", "", "g4:q r:q"), ids); l = Engraver(s).layout()
+        val r = pos(2, 1); write(tap(r.x + 1.9f, y + 1.6f)); assertEquals("g4:QUARTER r:QUARTER.", show(2))
     }
 
     @Test fun `compasso cheio recusa e devolve o traco`() {

@@ -33,20 +33,22 @@ server=$!
 trap 'kill $server; adb logcat -d > tablet/logcat.txt || true; adb pull /sdcard/Download/pautas tablet/ || true' EXIT
 adb uninstall app.pautas || true
 adb install apks/antiga.apk
-adb shell appops set app.pautas REQUEST_INSTALL_PACKAGES allow
 old=$(version)
 adb logcat -c
 adb shell am start -W -n app.pautas/.MainActivity
-tap() {     # toca no elemento com este texto ou descrição
-  local p
-  for _ in $(seq 20); do
-    adb shell uiautomator dump /sdcard/ui.xml > /dev/null 2>&1 || true
-    p=$(adb exec-out cat /sdcard/ui.xml | python3 -c '
+locate() {  # centro do elemento com este texto ou descrição
+  adb shell uiautomator dump /sdcard/ui.xml > /dev/null 2>&1 || true
+  adb exec-out cat /sdcard/ui.xml | python3 -c '
 import re, sys
 import xml.etree.ElementTree as E
 for n in E.fromstring(sys.stdin.read()).iter("node"):
     if sys.argv[1] in (n.get("text"), n.get("content-desc")):
-        a, b, c, d = map(int, re.findall(r"\d+", n.get("bounds"))); print((a + c) // 2, (b + d) // 2); break' "$1" || true)
+        a, b, c, d = map(int, re.findall(r"\d+", n.get("bounds"))); print((a + c) // 2, (b + d) // 2); break' "$1" || true
+}
+tap() {
+  local p
+  for _ in $(seq 20); do
+    p=$(locate "$1")
     if [ -n "$p" ]; then adb shell input tap $p; return; fi
     sleep 1
   done
@@ -59,10 +61,15 @@ read -r w h < <(adb shell wm size | tail -1 | grep -o '[0-9]*x[0-9]*' | tr x ' '
 for i in 30 36 42; do adb shell input tap $((w * i / 100)) $((h * 36 / 100)); sleep 1; done
 tap "Voltar"; sleep 2
 adb exec-out screencap -p > tablet/atualizar.png
-tap "Atualizar"; tap "Update"
-for _ in $(seq 60); do [ "$(version)" != "$old" ] && break; sleep 1; done
+# primeira vez: o Android pede autorização para o app instalar; depois confirma ou, no 12 em diante, instala direto
+tap "Atualizar"; tap "Settings"; tap "Allow from this source"; sleep 1; adb shell input keyevent BACK
+for _ in $(seq 30); do
+  [ "$(version)" != "$old" ] && break
+  p=$(locate "Update"); [ -n "$p" ] && adb shell input tap $p
+  sleep 1
+done
+[ "$(version)" != "$old" ] || tap "a versão nova instalada"      # falha mostrando a tela
 echo "$old -> $(version)"
-[ "$(version)" != "$old" ]
 adb shell am start -W -n app.pautas/.MainActivity
 tap "Sem título"; tap "Tocar"; sleep 3
 adb exec-out screencap -p > tablet/release.png

@@ -13,6 +13,8 @@ class Found(val kind: String, val strokes: List<Int>, val p: Float, val x0: Floa
     val cx get() = (x0 + x1) / 2
     val cy get() = (y0 + y1) / 2
 
+    fun named(k: String) = Found(k, strokes, p, x0, y0, x1, y1)
+
     companion object { const val BEAM = "Beam"; const val ARC = "Arc"; const val CRESC = "Cresc"; const val DIM = "Dim"; const val LINE = "Line" }
 }
 
@@ -56,6 +58,9 @@ class Segmenter(private val net: SymbolNet) {
     // ---------------------------------------------------------------- geometria
 
     private fun straight(s: Stroke) = s.length < 1.12f * Stroke.hyp(s.xs.last() - s.xs[0], s.ys.last() - s.ys[0]) + .05f
+
+    /** Laço fechado, de uma volta ou mais. */
+    private fun ring(s: Stroke) = max(s.w, s.h).let { m -> s.length > 2.3f * m && Stroke.hyp(s.xs.last() - s.xs[0], s.ys.last() - s.ys[0]) < .3f * m }
 
     private fun onLine(s: Stroke, x: Float, y: Float, tol: Float): Boolean {
         if (x < s.x0 - tol || x > s.x1 + tol) return false
@@ -155,9 +160,14 @@ class Segmenter(private val net: SymbolNet) {
             if (i in OUTSIDE && inside) p[i] *= .03f
             if (i in INSIDE && !(rel > -1f && rel < 5f)) p[i] *= .05f
             if (i in TIMES) p[i] *= .1f        // raras: dois sinais empilhados costumam ser outra coisa
+            // um C não se fecha, e a clave de fá é bem mais alta que uma semibreve com ponto
+            if (i == COMMON && g.size == 1 && ring(ss[0]) || i == FCLEF && y1 - y0 < 2.2f) p[i] *= .02f
             if (p[i] > p[best]) best = i
         }
-        return make(SymbolNet.CLASSES[best], g, st, p[best]) to GROUP - ln(max(p[best], 1e-6f))
+        val kind = SymbolNet.CLASSES[best]
+        // pingo à direita de uma figura não faz parte dela: é o ponto de aumento
+        val drop = g.size > 1 && kind.endsWith("-Note") && ss.any { s -> max(s.w, s.h).let { m -> ss.all { it === s || it.x1 < s.x0 + (if (m < max(.6f, .17f * (y1 - y0))) .05f else if (m < max(.9f, .25f * (y1 - y0))) -.12f else return@all false) } } }
+        return make(kind, g, st, p[best]) to GROUP - ln(max(p[best], 1e-6f)) + if (drop) 4f else 0f
     }
 
     private fun partition(c: List<Int>, st: List<Stroke>, staffTop: (Float) -> Float): List<Found> {
@@ -192,6 +202,7 @@ class Segmenter(private val net: SymbolNet) {
 
     private companion object {
         val TIMES = SymbolNet.CLASSES.indices.filter { SymbolNet.CLASSES[it].endsWith("-Time") && SymbolNet.CLASSES[it][0].isDigit() }.toSet()
+        val COMMON = SymbolNet.CLASSES.indexOf("Common-Time"); val FCLEF = SymbolNet.CLASSES.indexOf("F-Clef")
         const val LINK = .9f
         const val GROUP = .7f
         const val FULL = 7
