@@ -41,7 +41,7 @@ jobs:
       - uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 35
-          target: google_apis
+          target: default      # sem os apps do Google, que travavam e cobriam a tela
           arch: x86_64
           profile: pixel_tablet
           cores: 4

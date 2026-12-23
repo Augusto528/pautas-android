@@ -6,6 +6,8 @@ trap 'adb logcat -d > tablet/logcat.txt || true; adb pull /sdcard/Download/pauta
 adb shell settings put secure immersive_mode_confirmations confirmed
 # avisos de travamento de OUTROS apps do emulador cobriam a tela; os do nosso são procurados no log, no fim
 adb shell settings put global hide_error_dialogs 1
+# logo depois de ligar, o emulador ainda está ocupado e outros apps travam: espera acalmar
+for _ in $(seq 45); do [ "$(adb shell cat /proc/loadavg | cut -d. -f1)" -lt 4 ] && break; sleep 2; done; adb shell cat /proc/loadavg
 adb logcat -c
 
 ./gradlew :app:connectedDebugAndroidTest --console=plain || {
