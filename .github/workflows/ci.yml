@@ -55,11 +55,28 @@ jobs:
       # também no log, para quem não consegue baixar o artefato
       - if: always()
         run: for f in $(find tablet -name '9-*.png'); do echo "IMG $f"; base64 -w 4000 $f | sed 's/^/B64 /'; done
+  # Confere os segredos logo no começo e diz qual está errado, sem esperar os testes nem mostrar nenhum deles.
+  chave:
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    env:
+      CHAVE: ${{ secrets.PAUTAS_KEYSTORE_B64 }}
+      SENHA: ${{ secrets.PAUTAS_KEYSTORE_PASSWORD }}
+    steps:
+      - run: |
+          if [ -z "$CHAVE" ] || [ -z "$SENHA" ]; then echo "Segredos não cadastrados"; exit 0; fi
+          SENHA=$(printf %s "$SENHA" | tr -d '[:space:]')      # quem copia do arquivo pode levar a quebra de linha
+          export SENHA
+          printf %s "$CHAVE" | base64 -d > "$RUNNER_TEMP/chave.jks" || { echo "::error::PAUTAS_KEYSTORE_B64 não é o texto esperado"; exit 1; }
+          echo "85ed239e2fb51e4829dd024cd37cc447f8e4b33be9d6ae15d4ab47f6d0319032  $RUNNER_TEMP/chave.jks" | sha256sum -c --status || { echo "::error::PAUTAS_KEYSTORE_B64 não é a chave do Pautas"; exit 1; }
+          keytool -list -keystore "$RUNNER_TEMP/chave.jks" -storepass:env SENHA > /dev/null 2>&1 || { echo "::error::PAUTAS_KEYSTORE_PASSWORD não abre a chave (${#SENHA} caracteres)"; exit 1; }
+          echo "Chave e senha conferem"
+
   # Publica a versão de app/build.gradle.kts quando ela ainda não existe em Releases. Só age depois que o dono do
   # repositório cadastra os segredos PAUTAS_KEYSTORE_B64 e PAUTAS_KEYSTORE_PASSWORD.
   publicar:
     if: github.event_name == 'push'
-    needs: [build, tablet]
+    needs: [build, tablet, chave]
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
@@ -86,7 +103,8 @@ jobs:
         env: { V: "${{ steps.ver.outputs.v }}" }
         run: |
           export PAUTAS_KEYSTORE="$RUNNER_TEMP/chave.jks"
-          echo "$CHAVE" | base64 -d > "$PAUTAS_KEYSTORE"
+          printf %s "$CHAVE" | base64 -d > "$PAUTAS_KEYSTORE"
+          PAUTAS_KEYSTORE_PASSWORD=$(printf %s "$PAUTAS_KEYSTORE_PASSWORD" | tr -d '[:space:]')
           ./gradlew :app:assembleRelease --console=plain
           cp app/build/outputs/apk/release/app-release.apk "Pautas-$V.apk"
           # com outra chave, os tablets recusariam a atualização
