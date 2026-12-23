@@ -226,7 +226,9 @@ class EditorModel(context: Context, private val library: Library, val id: String
     private fun schedule() {
         inkJob?.cancel()
         inkJob = scope.launch {
-            delay(PAUSE_MS)
+            // depois de uma cabeça sozinha costuma vir a haste: espera mais, para a nota não se mexer antes dela
+            val head = pending.lastOrNull()?.stroke?.let { it.x1 - it.x0 in .8f..2.2f && it.y1 - it.y0 in .5f..1.6f } == true
+            delay(if (head) 2 * PAUSE_MS else PAUSE_MS)
             val d = doc ?: return@launch
             if (d.score !== score) return@launch            // a nova gravação agenda de novo
             val page = pending[0].page

@@ -50,7 +50,8 @@ class DeviceTest {
     private fun menu(item: String) { rule.onNodeWithContentDescription("Mais opções").performClick(); rule.onNodeWithText(item).performClick() }
 
     private fun pen(view: ScoreView, pts: List<Pair<Float, Float>>) {
-        val at = IntArray(2); view.getLocationOnScreen(at)
+        // na linha principal: a View usa um vetor compartilhado para esta conta
+        val at = IntArray(2); rule.runOnUiThread { view.getLocationOnScreen(at) }
         val scale = view.width / 124f       // página de 120 espaços e margem de 2 de cada lado
         val t0 = SystemClock.uptimeMillis()
         pts.forEachIndexed { i, (x, y) ->
@@ -80,7 +81,7 @@ class DeviceTest {
             pen(view, (0..10).map { cx + .6f to cy - .1f - it * .33f })
         }
         sh("mkdir -p $OUT"); sh("screencap -p $OUT/3-tinta.png")
-        rule.waitUntil(15000) { voice().isNotEmpty() }
+        rule.waitUntil(15000) { voice().size >= 3 }
         shot("4-reconhecido")
         Log.i("PautasTest", "reconhecido: " + voice().map { e -> "${e.dur.base} " + e.notes.map { it.pitch.midi } })
         assertEquals(listOf(67, 69, 72), voice().map { it.notes.single().pitch.midi })

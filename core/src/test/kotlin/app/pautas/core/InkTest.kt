@@ -38,6 +38,15 @@ class InkTest {
         write(quarter(x(1), l.systems[0].staves[1].y + 2)); assertEquals("c4:QUARTER", show(1, 1))
     }
 
+    @Test fun `haste escrita depois da cabeca ja reconhecida`() {
+        val a = x(0); val h = half(a, y + 2.5f); val q = quarter(a + 9, y + 1.5f)
+        write(h.take(1)); assertEquals("a4:WHOLE", show(0))
+        assertEquals(emptyList(), write(h.drop(1)).rejected); assertEquals("a4:HALF", show(0))
+        write(q.take(1)); assertEquals("a4:HALF c5:QUARTER", show(0))
+        val at = pos(0, 1).x + .6f     // a nota se ajusta ao espaçamento; a haste vai onde ela ficou
+        val r = write(quarter(at, y + 1.5f).drop(1)); assertEquals(emptyList(), r.rejected, r.message); assertEquals("a4:HALF c5:QUARTER", show(0))
+    }
+
     @Test fun `compasso cheio recusa e devolve o traco`() {
         s = s.fill(0, 0, listOf("c5:w"), ids); l = Engraver(s).layout()
         val r = write(quarter(l.systems[0].measures[0].x1 - 2.2f, y + 2))
