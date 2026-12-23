@@ -8,10 +8,27 @@ Requisitos: JDK 17 ou mais novo e o Android SDK (o Android Studio instala os doi
 
 ```
 gradlew :core:test            # testes do núcleo musical, não precisa do Android SDK
-gradlew :app:assembleDebug    # gera app/build/outputs/apk/debug/app-debug.apk
+gradlew :app:testDebugUnitTest      # fluxo pela interface, sem aparelho; telas em app/build/shots
+gradlew :app:connectedDebugAndroidTest   # caneta, áudio, PDF e WAV num tablet ou emulador ligado ao adb
+gradlew :app:assembleRelease  # gera app/build/outputs/apk/release/app-release.apk
 ```
 
-Cada pull request também gera o APK: aba **Actions** → execução mais recente → artefato `pautas-debug`.
+O APK de distribuição usa sempre a mesma chave (`PAUTAS_KEYSTORE` e `PAUTAS_KEYSTORE_PASSWORD`), guardada fora do repositório: com outra chave o Android não atualiza por cima da versão instalada. Sem essas variáveis, vale a chave de depuração da máquina.
+
+Cada pull request compila, roda os testes locais e repete o roteiro num emulador de tablet: aba **Actions** → execução mais recente → artefatos `pautas-debug`, `telas` e `tablet`.
+
+## Como usar
+
+- **Escrever:** caneta ligada (ícone de lápis), escreva na pauta e pare um instante. O que não foi entendido fica vermelho e pode ser reescrito ou limpo. Rabiscar por cima de uma nota a apaga. Sem caneta, ligue "Escrever com o dedo" no menu.
+- **Navegar:** um dedo rola, dois dão zoom.
+- **Editar:** toque numa nota para selecionar, dois toques para o compasso inteiro; no modo Selecionar, arraste para mudar a altura ou marcar uma área. O botão da caneta também seleciona.
+- **Compasso:** toque num compasso e em "Compasso N" para clave, armadura, fórmula, repetições, andamento e inserir ou excluir.
+
+## O que ainda é provisório
+
+- Reconhecimento medido com escrita real de 20 pessoas fora do treino: 93,6% dos símbolos em compassos inteiros. Pausa de semínima e fusas são os pontos fracos. Dinâmicas, acentos, fermatas e tercinas nunca foram medidos com escrita real.
+- Latência da caneta não medida num tablet de verdade.
+- Ainda não há letra de música, apoggiaturas, oitavas (8va) escritas, mudança de clave no meio do compasso nem visualização em som real.
 
 ## Organização
 

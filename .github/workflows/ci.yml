@@ -47,6 +47,3 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: tablet, path: tablet }
-      - name: Telas no log (temporário)
-        if: always()
-        run: for f in $(find tablet -name '*.png'); do echo "IMG $f"; base64 -w 4000 $f | sed 's/^/B64 /'; done
