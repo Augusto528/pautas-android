@@ -124,4 +124,91 @@ class HomusEval {
         println("compassos: ${good * 1000 / total / 10.0}% dos símbolos ($total), $perfect/$bars compassos perfeitos, pior tempo ${slow / 1_000_000} ms")
         assertTrue(good > total * .8)
     }
+
+    /**
+     * Figuras juntas: colcheias e semicolcheias ligadas, acordes e notas quase encostadas. O HOMUS só tem símbolos isolados,
+     * então as cabeças e hastes são reais (escritores inéditos), esticadas até a barra, e só as barras são sintéticas.
+     */
+    @Test fun `figuras juntas`() {
+        if (root == null) return
+        val ws = writers(81..100); val styles = listOf("colcheias", "semicolcheias", "misto", "traço contínuo", "barra rabiscada", "acorde", "acorde de mínima", "acordes ligados", "notas apertadas", "colcheias soltas apertadas")
+        val show = System.getenv("PAUTAS_VER"); val lines = (System.getenv("PAUTAS_K")?.split(",")?.map { it.toFloat() } ?: listOf(1f, 1.5f, 2f)).flatMap { k -> (System.getenv("PAUTAS_S")?.split(",") ?: styles).map { k to it } }.parallelStream().map { (k, style) ->
+            var slow = 0L; val rnd = Random(11); var ok = 0; var n = 0; var hit = 0; var all = 0; val got = HashMap<String, Int>(); val why = java.util.TreeMap<String, Int>()
+            fun j(a: Float) = (rnd.nextFloat() * 2 - 1) * a
+            for (w in ws) repeat(System.getenv("PAUTAS_N")?.toInt() ?: 4) {
+                val flagged = style == "colcheias soltas apertadas"; val half = style == "acorde de mínima"
+                val beams = when (style) { "colcheias", "traço contínuo", "barra rabiscada", "acordes ligados" -> 1; "semicolcheias", "misto" -> 2; else -> 0 }
+                val chord = style.startsWith("acorde")
+                val name = if (half) "Half-Note" else if (flagged) "Eighth-Note" else "Quarter-Note"
+                val pool = w.filter { it.first == name }.map { it.second }.filter { it.maxOf { s -> s.y1 } - it.minOf { s -> s.y0 } > 2.2f }
+                val up = HeadFinder.find(pool[rnd.nextInt(pool.size)], flagged).up
+                val same = pool.filter { HeadFinder.find(it, flagged).up == up }
+                // cabeças escritas em traço separado da haste, do mesmo escritor ou de outro inédito
+                fun heads(x: List<Pair<String, List<Stroke>>>) = x.filter { it.first == (if (half) "Half-Note" else "Quarter-Note") && it.second.size == 2 }.mapNotNull { (_, s) -> s.minBy { it.h }.takeIf { h -> h.h < 1.5f && h.w in .5f..2.2f && s.maxOf { it.h } > 2 } }
+                val hs = heads(w).ifEmpty { ws.flatMap(::heads) }
+                val count = if (chord && beams == 0) 1 + rnd.nextInt(2) else if (style == "misto") 3 else if (style == "traço contínuo") 2 else 2 + rnd.nextInt(3)
+                val gap = if (beams > 0 || chord) .5f + rnd.nextFloat() * 1.2f else .15f + rnd.nextFloat() * .4f
+                val base0 = 2 + rnd.nextInt(5); val poss = List(count) { (base0 + rnd.nextInt(-2, 3)).coerceIn(-1, 9) }
+                val slope = j(.12f); val len = 3.3f + rnd.nextFloat()
+                val line0 = if (up) poss.min() / 2f / k - len else poss.max() / 2f / k + len        // unidades da letra
+                val ink = mutableListOf<Stroke>(); val want = mutableListOf<Pair<Base, List<Int>>>(); val tips = mutableListOf<Pair<Float, Float>>()
+                var x = 0f
+                for (i in 0 until count) {
+                    val sm = same[rnd.nextInt(same.size)]; val hy = poss[i] / 2f / k
+                    val alone = sm.minBy { it.h }.takeIf { !flagged && sm.size == 2 && it.h < 1.6f && sm.maxOf { a -> a.h } > 2 }       // cabeça em traço próprio: o centro dela é a verdade
+                    val sh = HeadFinder.find(sm, flagged).let { if (alone == null) it else NoteShape(it.headX, (alone.y0 + alone.y1) / 2, it.up) }
+                    val x0 = sm.minOf { it.x0 }; val far = if (up) sm.minOf { it.y0 } else sm.maxOf { it.y1 }
+                    val ps = mutableListOf(poss[i])        // as outras cabeças do acorde ficam entre a primeira e a ponta da haste
+                    if (chord) for (c in 0..rnd.nextInt(2)) ps += ps.last() - (if (up) 1 else -1) * (kotlin.math.ceil(1.9f * k).toInt() + rnd.nextInt(2))
+                    val span = (ps.last() - poss[i]) / 2f / k
+                    val tip = if (beams > 0) line0 + slope * x + j(.25f) + (if (chord) (if (up) -1 else 1) * 1.9f else 0f) else hy + far - sh.headY + span
+                    val edge = if (up) sh.headY - .6f else sh.headY + .6f
+                    fun fy(y: Float) = if ((y - edge) * (far - edge) > 0) (edge - sh.headY + hy) + (y - edge) / (far - edge) * (tip - (edge - sh.headY + hy)) else y - sh.headY + hy
+                    val part = sm.map { s -> Stroke(FloatArray(s.xs.size) { s.xs[it] - x0 + x }, FloatArray(s.ys.size) { fy(s.ys[it]) }) }
+                    if (style == "traço contínuo") ink += hs[rnd.nextInt(hs.size)].let { h -> h.move(x + (if (up) -h.x1 + 1.1f + j(.15f) else -h.x0 + j(.15f)), hy - (h.y0 + h.y1) / 2) } else ink += part
+                    val sx = if (style == "traço contínuo") (if (up) x + 1.1f else x) else part.flatMap { s -> s.xs.indices.map { s.xs[it] to s.ys[it] } }.let { p -> if (up) p.minBy { it.second } else p.maxBy { it.second } }.first
+                    tips += sx to tip
+                    for (q in ps.drop(1)) ink += hs[rnd.nextInt(hs.size)].let { h -> h.move(x + (if (up) sx - x - h.x1 else sx - x - h.x0) + j(.15f), q / 2f / k - (h.y0 + h.y1) / 2) }
+                    want += (if (half) Base.HALF else if (flagged) Base.EIGHTH else Base.entries[Base.QUARTER.ordinal + (if (style == "misto" && i == 0) 1 else beams)]) to ps.map { 38 - it }.sorted()
+                    x += maxOf(part.maxOf { it.x1 } - x, 1f) + gap
+                }
+                fun bar(a: Pair<Float, Float>, b: Pair<Float, Float>, d: Float, scribble: Boolean = false): Stroke {
+                    val xa = a.first - rnd.nextFloat() * .3f; val xb = b.first + rnd.nextFloat() * .3f; val m = 12 * (if (scribble) 3 else 1); val bow = j(.12f)
+                    fun u(i: Int) = i / (m - 1f) * (if (scribble) 3 else 1)
+                    fun t(i: Int): Float { val c = minOf(u(i).toInt(), if (scribble) 2 else 0); val v = u(i) - c; return if (c % 2 == 0) v else 1 - v }      // vai, volta e vai
+                    val oa = j(.15f); val ob = j(.15f)
+                    return Stroke(FloatArray(m) { xa + (xb - xa) * t(it) }, FloatArray(m) { a.second + oa + (b.second + ob - a.second - oa) * t(it) + d + bow * kotlin.math.sin(t(it) * 3.14f) + (if (scribble) u(it) * .12f else 0f) })
+                }
+                val inw = if (up) .75f else -.75f
+                if (style == "traço contínuo") {
+                    val (a, b) = tips; val ya = poss[0] / 2f / k; val yb = poss[1] / 2f / k
+                    val p = listOf(a.first + j(.1f) to ya, a, b, b.first + j(.1f) to yb)
+                    ink += Stroke(FloatArray(31) { i -> p[minOf(i / 10, 2)].first.let { q -> q + (p[minOf(i / 10, 2) + 1].first - q) * (i / 10f - minOf(i / 10, 2)) } + j(.03f) }, FloatArray(31) { i -> p[minOf(i / 10, 2)].second.let { q -> q + (p[minOf(i / 10, 2) + 1].second - q) * (i / 10f - minOf(i / 10, 2)) } + j(.03f) })
+                } else if (beams > 0) { ink += bar(tips[0], tips.last(), 0f, style == "barra rabiscada"); if (beams > 1) ink += bar(tips[if (style == "misto") 1 else 0], tips.last(), inw) }
+                val ids = Ids(); val ed = Edits(ids); val s = ed.newScore("", "", listOf("violin"), bars = 2)
+                val l = Engraver(s).layout(); val y = l.systems[0].staves[0].y; val m = l.systems[0].measures[0]
+                val big = ink.map { s0 -> Stroke(FloatArray(s0.xs.size) { m.contentX + 1.5f + s0.xs[it] * k }, FloatArray(s0.ys.size) { y + s0.ys[it] * k }) }
+                val t0 = System.nanoTime(); val r = InkInterpreter(ed, ids).apply(s, l, 0, big); slow = maxOf(slow, System.nanoTime() - t0)
+                val g = r.score.parts[0].staves[0].bars.flatMap { it.voices[0] }.filter { !it.isRest }.map { e -> e.dur.base to e.notes.map { it.pitch.diatonic } }
+                val d = Array(want.size + 1) { IntArray(g.size + 1) }
+                for (a in want.indices) for (b in g.indices) d[a + 1][b + 1] = if (want[a] == g[b]) d[a][b] + 1 else maxOf(d[a][b + 1], d[a + 1][b])
+                hit += d[want.size][g.size]; all += want.size; n++
+                if (g == want) ok++ else r.labels.joinToString("+").let { got[it] = (got[it] ?: 0) + 1 }
+                if (g != want) (if (g.size != want.size) "quantidade" else if (g.map { it.first } != want.map { it.first }) "valor" else if (g.map { it.second.size } != want.map { it.second.size }) "cabeças" else "altura").let { why[it] = (why[it] ?: 0) + 1 }
+                if (show == style && k == 1.5f && g != want && got.values.sum() <= 24) draw(big, "$want".replace("[(","").replace("), (", " ") + "|" + "$g".replace("), (", " ") , r.labels.joinToString("+"), got.values.sum() - 1)
+            }
+            Triple(ok, n, "juntas $k $style: ${ok * 100 / n}% grupos, ${hit * 100 / all}% notas, $why ${slow / 1_000_000} ms ${got.entries.sortedByDescending { it.value }.take(3).joinToString { "${it.value}x ${it.key}" }}")
+        }.toList()
+        lines.forEach { println(it.third) }
+        println("juntas: média ${lines.sumOf { it.first } * 1000 / lines.sumOf { it.second } / 10.0}%")
+        if (show != null) javax.imageio.ImageIO.write(sheet, "png", File("build/render/juntas.png"))
+    }
+
+    private val sheet by lazy { BufferedImage(1800, 1200, BufferedImage.TYPE_INT_RGB).also { it.createGraphics().run { color = Color.WHITE; fillRect(0, 0, 1800, 1200) } } }
+    private fun draw(ink: List<Stroke>, label: String, sub: String, i: Int) {
+        val g = sheet.createGraphics(); val ox = i % 6 * 300 + 8f; val oy = i / 6 * 300 + 30f; val x0 = ink.minOf { it.x0 }; val y0 = ink.minOf { it.y0 }
+        val z = minOf(280 / (ink.maxOf { it.x1 } - x0), 250 / (ink.maxOf { it.y1 } - y0), 22f); g.stroke = java.awt.BasicStroke(2f)
+        ink.forEachIndexed { c, s -> g.color = Color.getHSBColor(c * .37f, 1f, .7f); g.drawPolyline(IntArray(s.xs.size) { (ox + (s.xs[it] - x0) * z).toInt() }, IntArray(s.xs.size) { (oy + (s.ys[it] - y0) * z).toInt() }, s.xs.size) }
+        g.color = Color.BLACK; g.apply { font = font.deriveFont(9f) }.drawString(label.replace("QUARTER","Q").replace("EIGHTH","E"), ox, oy - 14); g.drawString(sub.replace("-Note", ""), ox, oy - 4)
+    }
 }

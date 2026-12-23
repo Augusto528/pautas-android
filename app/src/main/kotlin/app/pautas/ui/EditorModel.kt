@@ -1,6 +1,7 @@
 package app.pautas.ui
 
 import android.content.Context
+import android.os.SystemClock
 import android.util.Log
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
@@ -77,23 +78,6 @@ class EditorModel(context: Context, private val library: Library, val id: String
     var playing by mutableStateOf(false); private set
     var speed by mutableStateOf(1.0); private set
     var metronome by mutableStateOf(false); private set
-
-    init {
-        scope.launch {
-            try {
-                val s = withContext(Dispatchers.IO) { library.load(id) }
-                ids.set(Library.maxId(s)); score = s; layouts.send(s)
-            } catch (e: Exception) { failed = e.message ?: "Não foi possível abrir a partitura" }
-        }
-        scope.launch {
-            for (s in layouts) {
-                val part = only?.takeIf { it < s.parts.size }
-                val l = withContext(Dispatchers.Default) { Engraver(s, part).layout() }
-                doc = Doc(s, l, part)
-                if (pending.isNotEmpty() && !penDown) schedule()
-            }
-        }
-    }
 
     fun close() { player.pause(); flush(); scope.cancel() }
 
@@ -220,6 +204,10 @@ class EditorModel(context: Context, private val library: Library, val id: String
     private var inkJob: Job? = null
     private val interpreter by lazy { InkInterpreter(edits, newId) }
 
+    /** Última vez que a caneta se mexeu perto da tela sem encostar; 0 se foi embora. */
+    private var hoverAt = 0L
+    fun penHover(near: Boolean) { hoverAt = if (near) SystemClock.uptimeMillis() else 0 }
+
     fun penStart() { penDown = true; inkJob?.cancel() }
     fun penEnd(s: PageStroke?) { penDown = false; if (s != null) pending += s; if (pending.isNotEmpty()) schedule() }
     fun clearInk() { inkJob?.cancel(); pending.clear(); rejected.clear() }
@@ -230,6 +218,9 @@ class EditorModel(context: Context, private val library: Library, val id: String
             // depois de uma cabeça sozinha costuma vir a haste: espera mais, para a nota não se mexer antes dela
             val head = pending.lastOrNull()?.stroke?.let { it.x1 - it.x0 in .8f..2.2f && it.y1 - it.y0 in .5f..1.6f } == true
             delay(if (head) 2 * PAUSE_MS else PAUSE_MS)
+            // quem ainda paira com a caneta costuma estar no meio de um grupo: reconhecer agora mudaria as notas de lugar
+            var extra = 0
+            while (extra < 12 && SystemClock.uptimeMillis() - hoverAt < 150) { delay(100); extra++ }
             val d = doc ?: return@launch
             if (d.score !== score) return@launch            // a nova gravação agenda de novo
             val page = pending[0].page
@@ -285,6 +276,24 @@ class EditorModel(context: Context, private val library: Library, val id: String
     suspend fun saveVersion(name: String) = withContext(Dispatchers.IO) { score?.let { library.save(id, it) }; library.saveVersion(id, name) }
     suspend fun versions() = withContext(Dispatchers.IO) { library.versions(id) }
     fun restore(s: Score) { clearInk(); player.pause(); playing = false; only = null; ids.set(maxOf(ids.get(), Library.maxId(s))); edit { s } }
+
+    // No fim da classe: a abertura pode correr na hora, e aí todos os campos acima já precisam existir.
+    init {
+        scope.launch {
+            try {
+                val s = withContext(Dispatchers.IO) { library.load(id) }
+                ids.set(Library.maxId(s)); score = s; layouts.send(s)
+            } catch (e: Exception) { failed = e.message ?: "Não foi possível abrir a partitura" }
+        }
+        scope.launch {
+            for (s in layouts) {
+                val part = only?.takeIf { it < s.parts.size }
+                val l = withContext(Dispatchers.Default) { Engraver(s, part).layout() }
+                doc = Doc(s, l, part)
+                if (pending.isNotEmpty() && !penDown) schedule()
+            }
+        }
+    }
 
     companion object {
         /** Espera as gravações em andamento terminarem. */

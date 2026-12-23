@@ -53,8 +53,9 @@ class InkInterpreter(private val edits: Edits, private val newId: () -> Long, ne
 
         val anchors = onPage.filter { it.stemX != null && score.event(it.loc).dur.base.ordinal >= Base.QUARTER.ordinal }
             .map { StemAnchor(it.id, it.stemX!!, it.tipY, if (it.up) it.bottom else it.top) }
-        val (st, raw) = segmenter.segment(strokes, anchors, ::top)
-        val joined = join(raw); val last = last; var hand = knownHand
+        val seg = segmenter.segment(strokes, anchors, listOfNotNull(knownHand, guess(strokes)?.takeIf { it / knownHand !in .85f..1.18f }), ::top)
+        val st = seg.strokes; val origin = seg.origin
+        val joined = join(seg.found); val last = last; var hand = knownHand
         joined.mapNotNull { f -> when (f.kind) { "Quarter-Note", "Half-Note" -> (f.y1 - f.y0) / 3.5f; "Whole-Note" -> (f.x1 - f.x0) / 1.45f; else -> null } }.sorted()
             .let { if (it.isNotEmpty()) hand = it[it.size / 2].coerceIn(.7f, 2.5f) }
 
@@ -67,11 +68,8 @@ class InkInterpreter(private val edits: Edits, private val newId: () -> Long, ne
         val found = joined.let { l -> l.map { f ->
             // borrão pequeno à direita de uma figura é ponto de aumento, não outra cabeça nem pausa
             val small = max(f.x1 - f.x0, f.y1 - f.y0) < hand * when (f.kind) { "Notehead" -> .95f; "Whole-Half-Rest" -> 1f; "Whole-Note", "Dot" -> .8f; else -> 0f }
-            if (small && (l.any { o -> o !== f && (o.kind in NOTE || o.kind in REST) && f.cx - o.cx > .5f && f.cx - o.cx < 1 + 2.4f * hand } || dotted(f.cx, f.cy) != null)) f.named("Dot") else f
+            if (small && f.shape == null && (l.any { o -> o !== f && (o.kind in NOTE || o.kind in REST) && f.cx - o.cx > .5f && f.cx - o.cx < 1 + 2.4f * hand } || dotted(f.cx, f.cy) != null)) f.named("Dot") else f
         } }
-        // Traços podem ter sido divididos; mapeia de volta para os originais.
-        val origin = run { var i = 0; st.map { s -> while (i < strokes.size && strokes[i] !== s && !(s.x0 >= strokes[i].x0 && s.x1 <= strokes[i].x1 && s.y0 >= strokes[i].y0 && s.y1 <= strokes[i].y1)) i++; i.coerceAtMost(strokes.lastIndex) } }
-
         var out = score
         var message: String? = null
         val rejected = mutableListOf<Found>()
@@ -87,8 +85,11 @@ class InkInterpreter(private val edits: Edits, private val newId: () -> Long, ne
             val base = NOTE[f.kind]; val rest = REST[f.kind]
             when {
                 base != null && f.kind != "Whole-Note" -> {
-                    val sh = HeadFinder.find(f.strokes.map { st[it] }, base.flags > 0)
-                    news += New(f, base, sh.headX, sh.headY, sh.up, if (sh.up) f.x1 else f.x0).also { it.flags = base.flags }
+                    // com barra de ligação, a nota não tem bandeirola
+                    val beamed = base.flags > 0 && found.any { it.kind == Found.BEAM && it.x0 < f.x1 + .3f * hand && it.x1 > f.x0 - .3f * hand && it.y0 < f.y1 && it.y1 > f.y0 }
+                    val b = if (beamed) Base.QUARTER else base
+                    val sh = f.shape ?: HeadFinder.find(f.strokes.map { st[it].scale(1 / hand) }, b.flags > 0).let { NoteShape(it.headX * hand, it.headY * hand, it.up) }
+                    news += New(f, b, sh.headX, sh.headY, sh.up, if (sh.up) f.x1 else f.x0).also { it.flags = b.flags }
                 }
                 f.kind == "Whole-Note" || f.kind == "Notehead" -> loose += f
                 f.kind == "Whole-Half-Rest" -> {
@@ -100,9 +101,9 @@ class InkInterpreter(private val edits: Edits, private val newId: () -> Long, ne
         }
         for (f in loose) {
             // cabeça avulsa: entra no acorde da haste vizinha ou vale como semibreve/semínima
-            val host = news.filter { it.headY != null && it.base != Base.WHOLE && abs(it.x - f.cx) < 1.3f && f.cy > it.f.y0 - 1.2f && f.cy < it.f.y1 + 1.2f }.minByOrNull { abs(it.x - f.cx) }
+            val host = news.filter { it.headY != null && it.base != Base.WHOLE && abs(it.x - f.cx) < 1.3f * max(1f, hand) && f.cy > it.f.y0 - 1.2f && f.cy < it.f.y1 + 1.2f }.minByOrNull { abs(it.x - f.cx) }
                 ?: news.filter { it.f.kind == f.kind && abs(it.x - f.cx) < .9f && abs(it.headY!! - f.cy) < 8 }.minByOrNull { abs(it.x - f.cx) }
-            if (host != null) host.extra += f.cy to f
+            if (host != null) host.extra += (f.shape?.headY ?: f.cy) to f
             else news += New(f, if (f.kind == "Notehead") Base.QUARTER else Base.WHOLE, f.cx, f.cy, true, f.cx)
         }
         fun New.heads() = listOfNotNull(headY) + extra.map { it.first }
@@ -117,7 +118,7 @@ class InkInterpreter(private val edits: Edits, private val newId: () -> Long, ne
             if (NOTE[f.kind] != null || REST[f.kind] != null || f.kind == "Notehead" || f.kind == "Whole-Half-Rest") continue
             when (f.kind) {
                 Found.BEAM -> {
-                    val hit = news.filter { it.headY != null && it.stemX > f.x0 - .9f && it.stemX < f.x1 + .9f && f.cy > it.f.y0 - 2.5f && f.cy < it.f.y1 + 2.5f }
+                    val hit = news.filter { it.headY != null && it.stemX > f.x0 - .6f * hand && it.stemX < f.x1 + .6f * hand && f.cy > it.f.y0 - 2.5f * hand && f.cy < it.f.y1 + 2.5f * hand }
                     hit.forEach { it.flags++ }
                     val olds = anchors.filter { it.x > f.x0 - .9f && it.x < f.x1 + .9f && f.cy > min(it.tipY, it.headY) - 1.5f && f.cy < max(it.tipY, it.headY) + 1.5f }
                     if (hit.isEmpty() && olds.isEmpty()) rejected += f
@@ -284,6 +285,14 @@ class InkInterpreter(private val edits: Edits, private val newId: () -> Long, ne
     private fun target(f: Found, mp: MeasurePos, layout: Layout, sp: StaffPos, s: Score): Int {
         val after = s.bar(sp.part, sp.staff, mp.index).voices.flatten().any { e -> layout.events[e.id]?.let { it.loc.measure == mp.index && it.x < f.cx } == true }
         return if (after && f.cx > (mp.contentX + mp.x1) / 2 && mp.index + 1 < s.measures.size) mp.index + 1 else mp.index
+    }
+
+    /** Tamanho da letra pelos traços: hastes de 3,5 espaços, corrigidas pelas cabeças, porque num acorde ou grupo a haste é mais comprida. */
+    private fun guess(strokes: List<Stroke>): Float? {
+        fun List<Float>.mid() = if (isEmpty()) null else sorted()[size / 2]
+        val stem = strokes.filter { it.h > 1.9f && it.w < it.h * .7f }.map { it.h }.mid() ?: return null
+        val head = strokes.filter { max(it.w, it.h) in max(.4f, .08f * stem)..0.6f * stem && it.h > .2f * it.w && it.h < 2.2f * it.w }.map { max(it.w, it.h) / 1.2f }.mid()
+        return (stem / 3.5f).let { if (head == null) it else it.coerceIn(.8f * head, 1.25f * head) }.coerceIn(.7f, 2.5f)
     }
 
     private fun scratch(s: Stroke, evs: List<EventPos>): Set<Long>? {
