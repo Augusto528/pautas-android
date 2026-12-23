@@ -1,0 +1,293 @@
+package app.pautas.ui
+
+import android.content.Context
+import android.util.Log
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import app.pautas.audio.Player
+import app.pautas.core.edit.Clip
+import app.pautas.core.edit.EditException
+import app.pautas.core.edit.Edits
+import app.pautas.core.io.Library
+import app.pautas.core.layout.Engraver
+import app.pautas.core.layout.Layout
+import app.pautas.core.model.*
+import app.pautas.core.recognition.InkInterpreter
+import app.pautas.core.recognition.Stroke
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.util.concurrent.atomic.AtomicLong
+import kotlin.math.abs
+import kotlin.math.roundToInt
+
+enum class Tool(val label: String) { PEN("Escrever"), INSERT("Inserir notas"), SELECT("Selecionar"), ERASER("Borracha") }
+
+/** Partitura e gravação correspondente: a tela e o reconhecimento sempre usam o par. */
+class Doc(val score: Score, val layout: Layout, val only: Int?)
+
+data class Spot(val part: Int, val staff: Int, val measure: Int)
+
+/** Traço em coordenadas da página [page]. */
+class PageStroke(val page: Int, val stroke: Stroke)
+
+/** Copiado entre partituras enquanto o app está aberto. */
+private var clipboard: Clip? = null
+
+/** Estado e ações do editor de uma partitura. Tudo aqui roda na linha principal; trabalho pesado vai para Default/IO. */
+class EditorModel(context: Context, private val library: Library, val id: String) {
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val ids = AtomicLong()
+    val newId: () -> Long = { ids.incrementAndGet() }
+    val edits = Edits(newId)
+
+    var score by mutableStateOf<Score?>(null); private set
+    var doc by mutableStateOf<Doc?>(null); private set
+    var failed by mutableStateOf<String?>(null); private set
+    var selection by mutableStateOf(emptySet<Long>())
+    var spot by mutableStateOf<Spot?>(null)
+    var tool by mutableStateOf(Tool.PEN)
+    var fingerWrites by mutableStateOf(false)
+    var base by mutableStateOf(Base.QUARTER)
+    var dotted by mutableStateOf(false)
+    var restMode by mutableStateOf(false)
+    var alter by mutableStateOf<Int?>(null)
+    var voice by mutableStateOf(0)
+    var only by mutableStateOf<Int?>(null); private set
+    val messages = Channel<String>(Channel.CONFLATED)
+
+    private val undoStack = ArrayDeque<Score>(); private val redoStack = ArrayDeque<Score>()
+    var canUndo by mutableStateOf(false); private set
+    var canRedo by mutableStateOf(false); private set
+
+    private val layouts = Channel<Score>(Channel.CONFLATED)
+    private var saveJob: Job? = null
+    private var dirty = false
+
+    // reprodução
+    private val player = Player(context.applicationContext) { scope.launch { playing = false } }
+    var playing by mutableStateOf(false); private set
+    var speed by mutableStateOf(1.0); private set
+    var metronome by mutableStateOf(false); private set
+
+    init {
+        scope.launch {
+            try {
+                val s = withContext(Dispatchers.IO) { library.load(id) }
+                ids.set(Library.maxId(s)); score = s; layouts.send(s)
+            } catch (e: Exception) { failed = e.message ?: "Não foi possível abrir a partitura" }
+        }
+        scope.launch {
+            for (s in layouts) {
+                val part = only?.takeIf { it < s.parts.size }
+                val l = withContext(Dispatchers.Default) { Engraver(s, part).layout() }
+                doc = Doc(s, l, part)
+                if (pending.isNotEmpty() && !penDown) schedule()
+            }
+        }
+    }
+
+    fun close() { player.pause(); flush(); scope.cancel() }
+
+    // ---- edição ----
+
+    /** Aplica [f]; recusas viram mensagem. [merge] junta ao passo de desfazer anterior. */
+    fun edit(merge: Boolean = false, f: Edits.(Score) -> Score): Boolean {
+        val old = score ?: return false
+        val new = try { edits.f(old) } catch (e: EditException) { messages.trySend(e.message!!); return false }
+        if (new === old) return true
+        if (!merge) { undoStack.addLast(old); if (undoStack.size > 300) undoStack.removeFirst() }
+        redoStack.clear(); set(new)
+        return true
+    }
+
+    private fun set(s: Score) {
+        score = s; layouts.trySend(s)
+        canUndo = undoStack.isNotEmpty(); canRedo = redoStack.isNotEmpty()
+        if (selection.isNotEmpty()) { val live = s.locate().map { it.second.id }.toHashSet(); selection = selection.filterTo(HashSet()) { it in live } }
+        spot = spot?.takeIf { it.part < s.parts.size && it.measure < s.measures.size }
+        dirty = true; saveJob?.cancel()
+        saveJob = scope.launch { delay(800); flush() }
+    }
+
+    fun undo() { val s = score ?: return; clearInk(); undoStack.removeLastOrNull()?.let { redoStack.addLast(s); set(it) } }
+    fun redo() { val s = score ?: return; clearInk(); redoStack.removeLastOrNull()?.let { undoStack.addLast(s); set(it) } }
+
+    /** Grava já, fora do ciclo de vida da tela. */
+    fun flush() {
+        val s = score ?: return
+        if (!dirty) return
+        dirty = false
+        saver.launch { try { library.save(id, s) } catch (e: Exception) { Log.e("Pautas", "salvar", e); dirty = true; messages.trySend("Falha ao salvar: ${e.message}") } }
+    }
+
+    fun show(part: Int?) { if (only != part) { only = part; clearInk(); score?.let { layouts.trySend(it) } } }
+
+    // ---- ações sobre a seleção ----
+
+    private inline fun selected(f: (Set<Long>) -> Unit) { if (selection.isEmpty()) messages.trySend("Selecione notas primeiro") else f(selection) }
+
+    fun duration(b: Base) {
+        base = b
+        if (tool != Tool.INSERT && selection.isNotEmpty()) selection.toList().let { l -> edit { s -> l.fold(s) { q, i -> val e = q.locate().firstOrNull { it.second.id == i }?.second; if (e == null) q else setDuration(q, i, b, if (e.dur.base == b) e.dur.dots else 0) } } }
+    }
+
+    fun dot() {
+        if (tool == Tool.INSERT || selection.isEmpty()) dotted = !dotted
+        else selection.toList().let { l -> edit { s -> l.fold(s) { q, i -> val e = q.locate().firstOrNull { it.second.id == i }?.second; if (e == null) q else setDuration(q, i, e.dur.base, (e.dur.dots + 1) % 3) } } }
+    }
+
+    fun accidental(a: Int) { if (tool == Tool.INSERT || selection.isEmpty()) alter = if (alter == a) null else a else edit { setAlter(it, selection, a) } }
+    fun articulation(a: Articulation) = selected { s -> edit { toggleArticulation(it, s, a) } }
+    fun dynamic(d: Dynamic?) = selected { s -> val first = score!!.locate().first { it.second.id in s }.second.id; edit { setDynamic(it, setOf(first), d) } }
+    fun tie() = selected { s -> edit { toggleTie(it, s) } }
+    fun span(t: SpanType) = selected { s -> edit { toggleSpan(it, s, t) } }
+    fun tuplet(actual: Int, normal: Int) = selected { s -> edit { toggleTuplet(it, s, actual, normal) } }
+    fun text(t: String) = selected { s -> val first = score!!.locate().first { it.second.id in s }.second.id; edit { setText(it, first, t) } }
+    fun move(steps: Int, merge: Boolean = false) = selected { s -> edit(merge) { if (abs(steps) == 7) transpose(it, s, steps / 7 * 12) else moveSteps(it, s, steps) } }
+    fun delete() = selected { s -> edit { delete(it, s) } }
+    fun copy() = selected { s -> clipboard = edits.copy(score!!, s); messages.trySend("Copiado") }
+    fun paste() {
+        val c = clipboard ?: return Unit.also { messages.trySend("Nada copiado ainda") }
+        val at = spot ?: return Unit.also { messages.trySend("Toque no compasso onde quer colar") }
+        val sel = selection.firstNotNullOfOrNull { i -> edits.find(score!!, i) }
+        val l = sel?.let { it.copy(index = it.index + 1) } ?: Loc(at.part, at.staff, at.measure, voice, Int.MAX_VALUE)
+        edit { s -> paste(s, c, l.copy(index = l.index.coerceAtMost(s.voice(l).size))) }
+    }
+
+    // ---- toque na partitura (coordenadas da página) ----
+
+    fun hit(page: Int, x: Float, y: Float): Long? = doc?.layout?.events?.values?.filter { it.page == page && x > it.x - .6f && x < it.x + 1.9f && y > it.top - .6f && y < it.bottom + .6f }
+        ?.minByOrNull { e -> abs(e.x + .6f - x) + (e.heads.minOfOrNull { abs(it.y - y) } ?: 0f) }?.id
+
+    fun spotAt(page: Int, x: Float, y: Float): Spot? {
+        val (sys, sp) = doc?.layout?.staffAt(page, y) ?: return null
+        if (y < sys.top - 4 || y > sys.bottom + 4) return null
+        return sys.measures.lastOrNull { it.x0 <= x }?.takeIf { x <= it.x1 }?.let { Spot(sp.part, sp.staff, it.index) }
+    }
+
+    fun tap(page: Int, x: Float, y: Float) {
+        val h = hit(page, x, y)
+        spot = spotAt(page, x, y)
+        selection = when { h == null -> emptySet(); h in selection -> selection - h; tool == Tool.SELECT -> selection + h; else -> setOf(h) }
+    }
+
+    fun selectMeasure(page: Int, x: Float, y: Float) {
+        val at = spotAt(page, x, y) ?: return
+        spot = at; selection = score!!.bar(at.part, at.staff, at.measure).voices.flatten().map { it.id }.toSet()
+    }
+
+    fun selectRect(page: Int, x0: Float, y0: Float, x1: Float, y1: Float) {
+        selection = doc?.layout?.events?.values.orEmpty().filter { e -> e.page == page && e.x + .6f in x0..x1 && (if (e.heads.isEmpty()) (e.top + e.bottom) / 2 in y0..y1 else e.heads.any { it.y in y0..y1 }) }.map { it.id }.toSet()
+        spot = spotAt(page, x0, (y0 + y1) / 2) ?: spot
+    }
+
+    /** Insere a figura escolhida na paleta, ou soma ao acorde se já há nota nessa coluna. */
+    fun insertAt(page: Int, x: Float, y: Float) {
+        val d = doc ?: return
+        if (d.score !== score) return
+        val at = spotAt(page, x, y) ?: return
+        val sp = d.layout.staffAt(page, y)!!.second
+        val top = d.score.parts[at.part].staves[at.staff].clefs[at.measure].top
+        val dia = top - ((y - sp.y) * 2).roundToInt()
+        val l0 = Loc(at.part, at.staff, at.measure, voice, 0)
+        val evs = d.score.voice(l0)
+        fun ev(e: Event) = d.layout.events[e.id]
+        val same = evs.firstOrNull { e -> !e.isRest && ev(e)?.let { abs(it.x + .6f - x) < .95f } == true }
+        val l = l0.copy(index = same?.let { evs.indexOf(it) } ?: evs.count { e -> (ev(e)?.x ?: 0f) + .6f < x })
+        val pitch = Pitch.ofDiatonic(dia, alter ?: edits.defaultAlter(d.score, l, dia))
+        spot = at
+        if (same != null && !restMode) edit { toggleNote(it, same.id, pitch) }
+        else { val e = Event(newId(), Duration(base, if (dotted && base != Base.N64) 1 else 0), if (restMode) emptyList() else listOf(Note(pitch))); if (edit { insert(it, l, e) }) selection = setOf(e.id) }
+        alter = null
+    }
+
+    // ---- tinta ----
+
+    /** Traços à espera de reconhecimento e traços recusados (em vermelho). */
+    val pending = mutableStateListOf<PageStroke>()
+    val rejected = mutableStateListOf<PageStroke>()
+    var penDown = false; private set
+    private var inkJob: Job? = null
+    private val interpreter by lazy { InkInterpreter(edits, newId) }
+
+    fun penStart() { penDown = true; inkJob?.cancel() }
+    fun penEnd(s: PageStroke?) { penDown = false; if (s != null) pending += s; if (pending.isNotEmpty()) schedule() }
+    fun clearInk() { inkJob?.cancel(); pending.clear(); rejected.clear() }
+
+    private fun schedule() {
+        inkJob?.cancel()
+        inkJob = scope.launch {
+            delay(PAUSE_MS)
+            val d = doc ?: return@launch
+            if (d.score !== score) return@launch            // a nova gravação agenda de novo
+            val page = pending[0].page
+            val fresh = pending.filter { it.page == page }
+            val again = rejected.filter { r -> r.page == page && fresh.any { f -> close(r.stroke, f.stroke) } }
+            val batch = again + fresh
+            val r = withContext(Dispatchers.Default) { interpreter.apply(d.score, d.layout, page, batch.map { it.stroke }, voice) }
+            // penStart cancela este trabalho; aqui a caneta está parada e a partitura não mudou
+            if (d.score !== score) { schedule(); return@launch }
+            pending.removeAll(fresh.toSet()); rejected.clear(); r.rejected.mapTo(rejected) { batch[it] }
+            if (r.score !== d.score) edit { r.score }
+            r.message?.let { messages.trySend(it) }
+            if (pending.isNotEmpty()) schedule()
+        }
+    }
+
+    private fun close(a: Stroke, b: Stroke) = a.x0 < b.x1 + 1.5f && b.x0 < a.x1 + 1.5f && a.y0 < b.y1 + 1.5f && b.y0 < a.y1 + 1.5f
+
+    // ---- reprodução ----
+
+    fun play() {
+        val s = score ?: return
+        if (playing) { player.pause(); playing = false; return }
+        val from = spot?.measure
+        playing = true
+        val resume = resumeAt?.takeIf { from == null }
+        player.play(s) { perf -> resume ?: from?.let { m -> perf.bars.firstOrNull { it.measure == m }?.let { b -> perf.seconds(b.start) } } ?: 0.0 }
+        spot = null
+    }
+
+    private val resumeAt get() = player.position.takeIf { it > 0 && player.performance?.let { p -> it < p.seconds(p.length) - .05 } == true }
+    fun rewind() { val was = playing; player.pause(); playing = false; spot = Spot(0, 0, 0); if (was) play() }
+    fun speed(v: Double) { speed = v; player.speed = v }
+    fun toggleMetronome() { metronome = !metronome; player.metronome = metronome }
+
+    /** Compasso e fração em ticks que está soando. */
+    fun playhead(): Pair<Int, Int>? {
+        val p = player.performance ?: return null
+        val t = p.tick(player.position)
+        return p.barAt(t)?.let { it.measure to t - it.start }
+    }
+
+    /** Volume, panorama, mudo e solo: ouvidos na hora e gravados na partitura. */
+    fun mix(part: Int, merge: Boolean = false, f: (Part) -> Part) {
+        edit(merge) { s -> s.copy(parts = s.parts.mapIndexed { i, p -> if (i == part) f(p) else p }) }
+        score?.let(player::balance)
+    }
+
+    /** Mudanças que alteram a lista de partes exigem recomeçar a reprodução. */
+    fun editParts(f: Edits.(Score) -> Score) { player.pause(); playing = false; only = null; edit(f = f) }
+
+    suspend fun saveVersion(name: String) = withContext(Dispatchers.IO) { score?.let { library.save(id, it) }; library.saveVersion(id, name) }
+    suspend fun versions() = withContext(Dispatchers.IO) { library.versions(id) }
+    fun restore(s: Score) { clearInk(); player.pause(); playing = false; only = null; ids.set(maxOf(ids.get(), Library.maxId(s))); edit { s } }
+
+    companion object {
+        /** Espera as gravações em andamento terminarem. */
+        suspend fun awaitSaves() = saver.launch {}.join()
+
+        private const val PAUSE_MS = 650L
+        /** Vive com o processo: a última gravação não pode ser cancelada ao fechar a tela. */
+        private val saver = CoroutineScope(SupervisorJob() + Dispatchers.IO.limitedParallelism(1))
+    }
+}
