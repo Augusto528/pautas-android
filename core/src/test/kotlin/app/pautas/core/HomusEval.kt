@@ -24,6 +24,14 @@ class HomusEval {
         all.map { (l, s) -> l to s.map { t -> Stroke(FloatArray(t.size) { t[it][0] / q }, FloatArray(t.size) { t[it][1] / q }) } }
     }
 
+    /** Onde está a cabeça: quando ela foi escrita em traço próprio, no meio dele. */
+    private fun truth(sm: List<Stroke>, flagged: Boolean): NoteShape {
+        val f = HeadFinder.find(sm, flagged)
+        fun d(a: Stroke) = kotlin.math.abs((a.y0 + a.y1) / 2 - f.headY)
+        val own = sm.filter { a -> sm.size > 1 && a.h < 1.6f && a.w in .4f..2.3f && maxOf(a.w, a.h) > .5f && d(a) < 1.2f && sm.any { it !== a && it.h > 2 } && a.length > 1.8f * maxOf(a.w, a.h) }.minByOrNull(::d)
+        return if (own == null) f else NoteShape(f.headX, (own.y0 + own.y1) / 2, f.up)
+    }
+
     private fun Stroke.move(dx: Float, dy: Float) = Stroke(FloatArray(xs.size) { xs[it] + dx }, FloatArray(ys.size) { ys[it] + dy })
 
     @Test fun `simbolos isolados de escritores ineditos`() {
@@ -89,7 +97,7 @@ class HomusEval {
         if (root == null) return
         val figs = mapOf("Half-Note" to Base.HALF, "Quarter-Note" to Base.QUARTER, "Eighth-Note" to Base.EIGHTH, "Sixteenth-Note" to Base.N16)
         val rests = mapOf("Quarter-Rest" to Base.QUARTER, "Eighth-Rest" to Base.EIGHTH)
-        val rnd = Random(7); var good = 0; var total = 0; var bars = 0; var perfect = 0; var slow = 0L
+        val rnd = Random(7); var good = 0; var total = 0; var bars = 0; var perfect = 0; var nd = 0; var slow = 0L; val why = java.util.TreeMap<String, Int>()
         for (w in writers(81..100)) repeat(20) {
             val ids = Ids(); val ed = Edits(ids)
             val s = ed.newScore("", "", listOf("violin"), bars = 1)
@@ -103,7 +111,7 @@ class HomusEval {
                 val b = figs[k] ?: rests[k]!!; left -= b.ticks
                 val pos = 1 + rnd.nextInt(7)          // posição 0..8 na pauta (meios espaços)
                 
-                val h = if (k in figs) HeadFinder.find(sm, b.flags > 0) else null
+                val h = if (k in figs) truth(sm, b.flags > 0) else null
                 if (h != null && rnd.nextInt(5) == 0) {
                     val a = listOf("Sharp" to 1, "Flat" to -1)[rnd.nextInt(2)]; val acc = w.first { it.first == a.first }.second
                     val cy = if (a.second < 0) acc.maxOf { it.y1 } - .7f else (acc.minOf { it.y0 } + acc.maxOf { it.y1 }) / 2
@@ -119,9 +127,12 @@ class HomusEval {
             // alinhamento por subsequência comum
             val d = Array(want.size + 1) { IntArray(got.size + 1) }
             for (i in want.indices) for (j in got.indices) d[i + 1][j + 1] = if (want[i] == got[j]) d[i][j] + 1 else maxOf(d[i][j + 1], d[i + 1][j])
-            good += d[want.size][got.size]; total += want.size; bars++; if (want == got) perfect++ 
+            for (w0 in want.indices) if (want.size == got.size && want[w0] != got[w0]) (if (want[w0].first != got[w0].first) "valor ${want[w0].first}->${got[w0].first}" else if (want[w0].second.first != got[w0].second.first) "altura ${(want[w0].second.first ?: 99) - (got[w0].second.first ?: 99)}" else "acidente").let { why[it] = (why[it] ?: 0) + 1 }
+            if (want.size != got.size) "tamanho ${got.size - want.size}".let { why[it] = (why[it] ?: 0) + 1 }
+            good += d[want.size][got.size]; total += want.size; bars++; if (want == got) perfect++ else if (System.getenv("PAUTAS_VER") != null && want.size > got.size && nd++ < 24) draw(ink, want.joinToString(" ") { "${it.first}${it.second.first ?: "r"}" } + "|" + got.joinToString(" ") { "${it.first}${it.second.first ?: "r"}" }, r.labels.joinToString("+"), nd - 1)
         }
-        println("compassos: ${good * 1000 / total / 10.0}% dos símbolos ($total), $perfect/$bars compassos perfeitos, pior tempo ${slow / 1_000_000} ms")
+        if (System.getenv("PAUTAS_VER") != null) javax.imageio.ImageIO.write(sheet, "png", File("build/render/juntas.png"))
+        println("compassos: ${good * 1000 / total / 10.0}% dos símbolos ($total), $perfect/$bars compassos perfeitos, pior tempo ${slow / 1_000_000} ms, $why")
         assertTrue(good > total * .8)
     }
 
@@ -155,8 +166,7 @@ class HomusEval {
                 var x = 0f
                 for (i in 0 until count) {
                     val sm = same[rnd.nextInt(same.size)]; val hy = poss[i] / 2f / k
-                    val alone = sm.minBy { it.h }.takeIf { !flagged && sm.size == 2 && it.h < 1.6f && sm.maxOf { a -> a.h } > 2 }       // cabeça em traço próprio: o centro dela é a verdade
-                    val sh = HeadFinder.find(sm, flagged).let { if (alone == null) it else NoteShape(it.headX, (alone.y0 + alone.y1) / 2, it.up) }
+                    val sh = truth(sm, flagged)
                     val x0 = sm.minOf { it.x0 }; val far = if (up) sm.minOf { it.y0 } else sm.maxOf { it.y1 }
                     val ps = mutableListOf(poss[i])        // as outras cabeças do acorde ficam entre a primeira e a ponta da haste
                     if (chord) for (c in 0..rnd.nextInt(2)) ps += ps.last() - (if (up) 1 else -1) * (kotlin.math.ceil(1.9f * k).toInt() + rnd.nextInt(2))

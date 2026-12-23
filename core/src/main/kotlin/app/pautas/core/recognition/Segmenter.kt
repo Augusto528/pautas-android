@@ -67,7 +67,7 @@ class Segmenter(private val net: SymbolNet) {
         /** Custo de separar uma haste da sua cabeça ou da sua bandeirola, ou de ler os dois como outra coisa. */
         private fun ties(g: List<Int>, kind: String): Float {
             var c = 0f
-            for ((t, m) in mates) { val a = t in g; val b = m.first in g; if (a != b || a && !kind.endsWith("-Note")) c += 2.5f }
+            for ((t, m) in mates) { val a = t in g; val b = m.first in g; if (a != b || a && !kind.endsWith("-Note")) c += 4f }
             for ((t, f) in touching) if ((t in g) != (f in g)) c += 1f
             return c
         }
@@ -106,15 +106,15 @@ class Segmenter(private val net: SymbolNet) {
          * mesmo quando não encostam nela.
          */
         private fun chords() {
-            class H(val i: Int, val head: Float, val whole: Float) { val s = st[i]; val cy = (s.y0 + s.y1) / 2 }
+            class H(val i: Int, val head: Float, val whole: Float) { val s = st[i]; val cy = (s.y0 + s.y1) / 2; val blob = HeadFinder.blob(s) }
             val stems = left.mapNotNull { i -> verticals(st[i]).maxByOrNull { (a, b) -> st[i].ys[b] - st[i].ys[a] }?.let { (a, b) -> Stem(i, st[i].xs[a], st[i].ys[a], st[i].xs[b], st[i].ys[b]) } }
             val heads = left.filter { i -> stems.none { it.stroke == i } && st[i].let { s -> s.w in .3f..2.3f && s.h in .15f..1.7f && max(s.w, s.h) > .42f && (s.h > .3f || !straight(s)) } }
                 .map { i -> net.classify(listOf(st[i])).let { H(i, it[HEAD] + it[DOT], it[WHOLE]) } }
             fun gap(h: H, t: Stem) = max(max(h.s.x0 - t.x(h.cy), t.x(h.cy) - h.s.x1), 0f).let { dx -> Stroke.hyp(dx, max(max(t.ya - h.s.y1, h.s.y0 - t.yb), 0f)) }
             // a haste já traz a própria cabeça quando foi escrita sem levantar a caneta
             val own = stems.filter { t -> st[t.stroke].even().let { (x, y) -> val far = x.indices.filter { abs(x[it] - t.x(y[it])) > .22f }; max(far.count { y[it] < t.ya + 1.5f }, far.count { y[it] > t.yb - 1.5f }) } > 17 }.associateWith { HeadFinder.find(listOf(st[it.stroke]), false) }
-                .filter { (t, o) -> heads.none { h -> val dx = (h.s.x0 + h.s.x1) / 2 - t.x(h.cy)        // com cabeça à parte na outra ponta, aquilo é a bandeirola
-                    h.head + h.whole > .5f && gap(h, t) < .85f && if (o.up) dx > 0 && h.cy < t.ya + .7f else dx < 0 && h.cy > t.yb - .7f } }
+                .filter { (t, _) -> heads.none { h -> val dx = (h.s.x0 + h.s.x1) / 2 - t.x(h.cy)        // com cabeça à parte numa ponta, aquilo é a bandeirola
+                    h.head + h.whole > .5f && h.blob && gap(h, t) < .85f && (dx > 0 && h.cy < t.ya + .5f || dx < 0 && h.cy > t.yb - .5f) } }
             /** Distância da cabeça à haste, ou null se não pode ser dela: haste para cima tem as cabeças à esquerda; para baixo, à direita. */
             fun fit(h: H, t: Stem): Float? {
                 val g = gap(h, t); val b = beamed[t.stroke]; val p = h.head + h.whole; val dx = (h.s.x0 + h.s.x1) / 2 - t.x(h.cy)
@@ -131,16 +131,19 @@ class Segmenter(private val net: SymbolNet) {
                 // riscos da mesma altura são a mesma cabeça
                 val groups = mutableListOf<MutableList<H>>()
                 for (h in by[t].orEmpty().sortedBy { it.cy }) if (groups.lastOrNull()?.any { abs(it.cy - h.cy) < .3f } == true) groups.last() += h else groups += mutableListOf(h)
+                // riscos simples perto da ponta de uma haste sem barra são bandeirolas, não cabeças
+                if (b == null && groups.size > 1) { val e = if (t.yb - groups.last().last().cy < groups.first().first().cy - t.ya) t.yb else t.ya
+                    val base = groups.minBy { g -> abs(g[0].cy - e) }[0]; groups.removeAll { g -> abs(g[0].cy - e) > .62f * (t.yb - t.ya) || base.blob && g.none { it.blob } || g.all { it.s.h > 1.5f * base.s.h + .2f } } }
                 val s = st[t.stroke]; val own = own[t]?.takeIf { o -> groups.none { g -> g.any { abs(it.cy - o.headY) < .45f } } }        // senão era só um gancho
                 if (b == null && own == null && groups.size == 1 && groups[0].size == 1) groups[0][0].let { h -> if (h.head + h.whole > .5f) {
-                    val up = t.yb - h.cy < h.cy - t.ya; mates[t.stroke] = h.i to NoteShape((h.s.x0 + h.s.x1) / 2, middle(listOf(h.s)), up)
+                    val up = t.yb - h.cy < h.cy - t.ya; mates[t.stroke] = h.i to NoteShape((h.s.x0 + h.s.x1) / 2, HeadFinder.middle(h.s), up)
                     val mid = (t.ya + t.yb) / 2
                     left.filter { i -> i != t.stroke && i != h.i && stems.none { it.stroke == i } && st[i].let { f -> f.xs.indices.any { k -> (if (up) f.ys[k] < mid else f.ys[k] > mid) && f.ys[k] in t.ya - .3f..t.yb + .3f && abs(f.xs[k] - t.x(f.ys[k])) < .3f } } }.forEach { touching += t.stroke to it }
                 } }
                 if (groups.isEmpty() && own == null || b == null && groups.size + (if (own != null) 1 else 0) < 2) continue
                 fun kind(g: List<H>) = if (g.sumOf { it.head.toDouble() } >= g.sumOf { it.whole.toDouble() }) "Notehead" else "Whole-Note"
                 val up = b ?: own?.up ?: (t.yb - groups.last().last().cy < groups.first().first().cy - t.ya)
-                fun shape(g: List<H>) = g.map { it.s }.let { f -> NoteShape((f.minOf { it.x0 } + f.maxOf { it.x1 }) / 2, middle(f), up) }
+                fun shape(g: List<H>) = g.map { it.s }.let { f -> NoteShape((f.minOf { it.x0 } + f.maxOf { it.x1 }) / 2, HeadFinder.middle(*f.toTypedArray()), up) }
                 val first = if (own != null) null else if (up) groups.last() else groups.first()
                 if (b != null || first != null && by[t].orEmpty().size == left.count { i -> i != t.stroke && near(st[i], s) }) {
                                         take(if (b == null && kind(first!!) == "Whole-Note") "Half-Note" else "Quarter-Note", listOf(t.stroke) + first.orEmpty().map { it.i }, .9f, if (first == null) own else shape(first))
@@ -248,9 +251,6 @@ class Segmenter(private val net: SymbolNet) {
             }
         }
     }
-
-    /** Altura do meio de uma cabeça, sem contar os riscos que escapam dela. */
-    private fun middle(s: List<Stroke>) = s.flatMap { it.even().second }.sorted().let { (it[(it.size * .08f).toInt()] + it[((it.size - 1) * .92f).toInt()]) / 2 }
 
     private fun make(kind: String, i: List<Int>, st: List<Stroke>, p: Float) =
         Found(kind, i, p, i.minOf { st[it].x0 }, i.minOf { st[it].y0 }, i.maxOf { st[it].x1 }, i.maxOf { st[it].y1 })

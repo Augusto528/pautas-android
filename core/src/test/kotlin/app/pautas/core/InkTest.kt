@@ -93,6 +93,30 @@ class InkTest {
         assertTrue(show(0).startsWith("g#4+b4"), r.labels.toString()); assertNotNull(c)
     }
 
+    @Test fun `colcheias e semicolcheias ligadas, em qualquer ordem e tamanho`() {
+        for (k in listOf(1f, 1.6f)) for (beams in 1..2) for (order in 0..2) {
+            s = ed.newScore("", "", listOf("violin"), bars = 2); l = Engraver(s).layout()
+            val a = x(0) + 1; val top = y - 2.5f * k
+            fun at(p: Pair<Float, Float>) = a + p.first * k to p.second
+            val ys = listOf(3f, 2.5f, 2f, 2.5f)
+            val heads = ys.mapIndexed { i, h -> ring(a + i * 2f * k, y + h, .65f * k, .45f * k, 3f) }
+            val stems = ys.mapIndexed { i, h -> path(at(i * 2f + .62f to y + h), at(i * 2f + .66f to top + .1f)) }
+            val bars = List(beams) { b -> path(at(.5f to top + b * .8f * k), at(6.8f to top + .15f + b * .8f * k)) }
+            write(when (order) { 0 -> heads.zip(stems).flatMap { it.toList() } + bars; 1 -> heads + bars + stems; else -> bars + stems.reversed() + heads })
+            val d = if (beams == 1) "EIGHTH" else "N16"
+            assertEquals("g4:$d a4:$d b4:$d a4:$d", show(0).substringBefore(" r:"), "tamanho $k, $beams barras, ordem $order")
+        }
+    }
+
+    @Test fun `acordes, notas encostadas e barra sem levantar a caneta`() {
+        val a = x(0)
+        write(listOf(head(a, y + 3), head(a, y + 2), head(a + .05f, y + 1), path(a + .62f to y + 3, a + .66f to y - 2.6f)), listOf(ring(a + 4, y + 3.5f, .65f, .45f), ring(a + 4, y + 2.5f, .65f, .45f), path(a + 4.65f to y + 3.5f, a + 4.68f to y - .8f)))
+        assertEquals("g4+b4+d5:QUARTER f4+a4:HALF", show(0).substringBefore(" r:"))
+        val b = x(1)
+        write(quarter(b, y + 3), quarter(b + 1.6f, y + 3), listOf(head(b + 4, y + 3), head(b + 6, y + 2.5f), path(b + 4.6f to y + 2.9f, b + 4.65f to y - 1, b + 6.65f to y - 1.1f, b + 6.6f to y + 2.4f)))
+        assertEquals("g4:QUARTER g4:QUARTER g4:EIGHTH a4:EIGHTH", show(1).substringBefore(" r:"))
+    }
+
     @Test fun `ligadura de valor e de expressao`() {
         s = s.fill(0, 0, listOf("a4:q a4:q c5:h"), ids); l = Engraver(s).layout()
         fun arc(a: EventPos, b: EventPos) = listOf(Stroke(FloatArray(20) { a.x + .6f + (b.x - a.x) * it / 19 }, FloatArray(20) { y + 5.2f + 1.1f * sin(it * PI / 19).toFloat() }))

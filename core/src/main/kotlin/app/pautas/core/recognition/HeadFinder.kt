@@ -2,13 +2,22 @@ package app.pautas.core.recognition
 
 import kotlin.math.abs
 import kotlin.math.ceil
+import kotlin.math.max
 
 /** Cabeça e haste de uma nota manuscrita. */
 class NoteShape(val headX: Float, val headY: Float, val up: Boolean)
 
 /** Localiza a cabeça da nota nos traços: a haste é a maior coluna vertical, a cabeça a tinta restante numa das pontas. */
 object HeadFinder {
+    /** Traço miúdo e rabiscado ou fechado, como uma cabeça; bandeirolas são riscos simples. */
+    fun blob(s: Stroke) = s.h < 1.7f && s.w in .3f..2.3f && max(s.w, s.h) > .42f && s.length > 1.6f * Stroke.hyp(s.w, s.h)
+
     fun find(strokes: List<Stroke>, flagged: Boolean): NoteShape {
+        // cabeça em traço próprio, com a haste noutro: não há o que adivinhar
+        val stem = strokes.maxBy { it.h - 2 * it.w }
+        if (strokes.size > 1 && stem.h > 1.9f) strokes.filter { it !== stem && blob(it) }.maxByOrNull { it.length / max(it.w, it.h) }?.let { h ->
+            val y = middle(h); return NoteShape((h.x0 + h.x1) / 2, y, y > (stem.y0 + stem.y1) / 2)
+        }
         // pontos igualmente espaçados: (x, y, é vertical?)
         val px = ArrayList<Float>(); val py = ArrayList<Float>(); val vert = ArrayList<Boolean>()
         for (s in strokes) for (i in 1 until s.xs.size) {
@@ -50,6 +59,9 @@ object HeadFinder {
         fun mid(v: List<Float>) = v.sorted().let { (it[(it.size * .08f).toInt()] + it[((it.size - 1) * .92f).toInt()]) / 2 }
         return NoteShape(mid(side.map { px[it] }), mid(side.map { py[it] }), up)
     }
+
+    /** Altura do meio de uma cabeça, sem contar os riscos que escapam dela. */
+    fun middle(vararg s: Stroke) = s.flatMap { it.even().second }.sorted().let { (it[(it.size * .08f).toInt()] + it[((it.size - 1) * .92f).toInt()]) / 2 }
 
     private const val STEP = .06f
 }
