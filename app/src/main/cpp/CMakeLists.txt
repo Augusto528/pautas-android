@@ -1,0 +1,5 @@
+cmake_minimum_required(VERSION 3.22)
+project(pautas_synth CXX)
+add_library(pautas_synth SHARED synth.cpp)
+target_compile_options(pautas_synth PRIVATE -O3 -ffast-math -fvisibility=hidden)
+target_link_options(pautas_synth PRIVATE -Wl,-z,max-page-size=16384)

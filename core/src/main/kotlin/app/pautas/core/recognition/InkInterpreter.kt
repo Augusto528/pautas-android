@@ -223,6 +223,13 @@ class InkInterpreter(private val edits: Edits, private val newId: () -> Long, ne
                     out = edits.setClef(out, sp.part, sp.staff, target(f, mp, layout, sp, out), c)
                 }
                 "Barline" -> {
+                    // haste escrita depois de uma pausa, quando a cabeça já virou nota: semibreve passa a mínima, semínima já tem haste
+                    val o = onPage.filter { e -> abs(e.x + .7f - f.cx) < 1.3f && e.heads.any { min(abs(it.y - f.y0), abs(it.y - f.y1)) < .9f } }.minByOrNull { abs(it.x + .7f - f.cx) }
+                    val old = o?.let { edits.find(out, it.id) }?.let(out::event)
+                    if (old != null && (old.dur.base == Base.WHOLE || old.dur.base == Base.QUARTER)) {
+                        if (old.dur.base == Base.WHOLE) out = edits.setDuration(out, old.id, Base.HALF, old.dur.dots)
+                        touched += old.id; return@attempt
+                    }
                     if (mp.index == out.measures.size - 1) out = edits.addMeasures(out, out.measures.size)
                     else if (min(abs(f.cx - mp.x1), abs(f.cx - mp.x0)) < 1.5f) {
                         val m = if (abs(f.cx - mp.x1) < 1.5f) mp.index else mp.index - 1
