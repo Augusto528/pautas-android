@@ -11,6 +11,7 @@ import android.view.MotionEvent
 import android.view.ScaleGestureDetector
 import android.widget.FrameLayout
 import android.widget.OverScroller
+import androidx.annotation.VisibleForTesting
 import androidx.ink.authoring.InProgressStrokeId
 import androidx.ink.authoring.InProgressStrokesFinishedListener
 import androidx.ink.authoring.InProgressStrokesView
@@ -48,8 +49,9 @@ class ScoreView(context: Context, private val model: EditorModel) : FrameLayout(
     private val headPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0x99C4512D.toInt() }
     private val path = Path()
 
-    private val wet = InProgressStrokesView(context).also { addView(it, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT)); it.addFinishedStrokesListener(this) }
-    private val predictor = MotionEventPredictor.newInstance(this)
+    private val wet = if (!wetInk) null else InProgressStrokesView(context).also { addView(it, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT)); it.addFinishedStrokesListener(this) }
+    // sem tela associada (alguns contextos) não há predição; o traço funciona igual, só com mais atraso
+    private val predictor = try { MotionEventPredictor.newInstance(this) } catch (_: UnsupportedOperationException) { null }
     private val brush = Brush.createWithColorIntArgb(StockBrushes.pressurePen(), INK_BLUE, 2.6f * density, .1f)
 
     init { setWillNotDraw(false); isFocusable = true; contentDescription = "Partitura" }
@@ -89,6 +91,7 @@ class ScoreView(context: Context, private val model: EditorModel) : FrameLayout(
     // ---------------------------------------------------------------- desenho
 
     override fun onDraw(c: Canvas) {
+        c.clipRect(0, 0, width, height)     // o Compose não recorta a View: sem isto a página cobre as barras
         c.drawColor(DESK)
         val d = doc ?: return
         if (scale == 0f) return
@@ -215,7 +218,7 @@ class ScoreView(context: Context, private val model: EditorModel) : FrameLayout(
     @SuppressLint("ClickableViewAccessibility")
     override fun onTouchEvent(e: MotionEvent): Boolean {
         if (doc == null) return false
-        predictor.record(e)
+        predictor?.record(e)
         val act = e.actionMasked; val i = e.actionIndex
         touching = act != MotionEvent.ACTION_UP && act != MotionEvent.ACTION_CANCEL
         if (act == MotionEvent.ACTION_DOWN || act == MotionEvent.ACTION_POINTER_DOWN) {
@@ -256,7 +259,7 @@ class ScoreView(context: Context, private val model: EditorModel) : FrameLayout(
                 requestUnbufferedDispatch(e)
                 xs.clear(); ys.clear(); xs += p.x; ys += p.y
                 model.penStart()
-                stroke = wet.startStroke(e, penId, brush)
+                stroke = wet?.startStroke(e, penId, brush)
             }
             Tool.SELECT -> dragging = model.hit(p.page, p.x, p.y)
             Tool.ERASER -> erase(p)
@@ -272,8 +275,8 @@ class ScoreView(context: Context, private val model: EditorModel) : FrameLayout(
             Tool.PEN -> {
                 for (h in 0 until e.historySize) add(e.getHistoricalX(i, h), e.getHistoricalY(i, h))
                 add(e.getX(i), e.getY(i))
-                val pr = predictor.predict()
-                try { stroke?.let { wet.addToStroke(e, penId, it, pr) } } finally { pr?.recycle() }
+                val pr = predictor?.predict()
+                try { stroke?.let { wet?.addToStroke(e, penId, it, pr) } } finally { pr?.recycle() }
                 return      // o traço molhado é desenhado por [wet]
             }
             Tool.SELECT -> dragging?.let { id ->
@@ -302,7 +305,7 @@ class ScoreView(context: Context, private val model: EditorModel) : FrameLayout(
         when (mode) {
             Tool.PEN -> {
                 add(e.getX(i), e.getY(i))
-                stroke?.let { wet.finishStroke(e, penId, it) }
+                stroke?.let { wet?.finishStroke(e, penId, it) }
                 model.penEnd(PageStroke(a.page, Stroke(xs.toFloatArray(), ys.toFloatArray())))
             }
             Tool.SELECT -> if (tap && moved == 0) model.tap(p.page, p.x, p.y) else if (dragging == null) model.selectRect(a.page, min(a.x, p.x), min(a.y, p.y), max(a.x, p.x), max(a.y, p.y))
@@ -318,19 +321,22 @@ class ScoreView(context: Context, private val model: EditorModel) : FrameLayout(
         model.rejected.removeAll(::near); model.pending.removeAll(::near)
     }
 
-    private fun cancelPen(e: MotionEvent) { stroke?.let { wet.cancelStroke(it, e) }; if (mode == Tool.PEN) model.penEnd(null); end() }
+    private fun cancelPen(e: MotionEvent) { stroke?.let { wet?.cancelStroke(it, e) }; if (mode == Tool.PEN) model.penEnd(null); end() }
     private fun end() { stroke = null; penId = -1; start = null; now = null; dragging = null; invalidate() }
 
     /** O traço seco já está em [EditorModel.pending]; o molhado pode sair no mesmo quadro. */
-    override fun onStrokesFinished(strokes: Map<InProgressStrokeId, InkStroke>) { invalidate(); wet.removeFinishedStrokes(strokes.keys) }
+    override fun onStrokesFinished(strokes: Map<InProgressStrokeId, InkStroke>) { invalidate(); wet?.removeFinishedStrokes(strokes.keys) }
 
     override fun performClick(): Boolean { super.performClick(); return true }
 
-    private companion object {
-        const val GAP = 2f
-        const val DESK = 0xFFECE8DF.toInt()
-        const val ACCENT = 0xFFC4512D.toInt()
-        const val INK_BLUE = 0xFF1F2A44.toInt()
-        const val REJECT = 0xFFD0342C.toInt()
+    companion object {
+        /** O Ink pede quadros sem parar e trava o Robolectric; só os testes locais desligam. */
+        @VisibleForTesting var wetInk = true
+
+        private const val GAP = 2f
+        private const val DESK = 0xFFECE8DF.toInt()
+        private const val ACCENT = 0xFFC4512D.toInt()
+        private const val INK_BLUE = 0xFF1F2A44.toInt()
+        private const val REJECT = 0xFFD0342C.toInt()
     }
 }

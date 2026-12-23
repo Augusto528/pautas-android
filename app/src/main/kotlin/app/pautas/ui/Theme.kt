@@ -29,6 +29,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import app.pautas.R
 
@@ -84,9 +85,9 @@ fun glyph(vararg cp: Int) = cp.joinToString("") { String(Character.toChars(it)) 
 
 /** Botão da paleta: glifo musical, ícone ou texto curto. */
 @Composable
-fun PaletteButton(label: String, on: Boolean = false, enabled: Boolean = true, glyph: String? = null, icon: ImageVector? = null, text: String? = null, space: Float = 6f, onClick: () -> Unit) {
+fun PaletteButton(label: String, on: Boolean = false, enabled: Boolean = true, glyph: String? = null, icon: ImageVector? = null, text: String? = null, space: Float = 6f, width: Dp = 48.dp, onClick: () -> Unit) {
     Box(
-        Modifier.size(48.dp).clip(RoundedCornerShape(12.dp)).background(if (on) MaterialTheme.colorScheme.primary else Color.Transparent)
+        Modifier.size(width, 48.dp).clip(RoundedCornerShape(12.dp)).background(if (on) MaterialTheme.colorScheme.primary else Color.Transparent)
             .clickable(enabled, role = Role.Button, onClick = onClick).semantics { contentDescription = label; selected = on }.alpha(if (enabled) 1f else .35f),
         contentAlignment = Alignment.Center,
     ) {

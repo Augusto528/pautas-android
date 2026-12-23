@@ -1,0 +1,94 @@
+package app.pautas
+
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.os.Looper
+import android.os.SystemClock
+import android.view.InputDevice
+import android.view.MotionEvent
+import android.view.View
+import android.view.ViewGroup
+import androidx.compose.ui.test.*
+import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import app.pautas.core.io.Library
+import app.pautas.core.model.*
+import app.pautas.ui.ScoreView
+import org.junit.Assert.*
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+import java.io.File
+import java.util.concurrent.TimeUnit
+import kotlin.math.PI
+import kotlin.math.cos
+import kotlin.math.sin
+
+/** Fluxo completo pela interface: criar, escrever com a caneta, editar, desfazer, reabrir. */
+@RunWith(RobolectricTestRunner::class)
+@Config(qualifiers = "w1280dp-h800dp-land-xhdpi")
+class AppTest {
+    init { ScoreView.wetInk = false }
+    @get:Rule val rule = createAndroidComposeRule<MainActivity>()
+    private val library get() = Library(File(rule.activity.filesDir, "scores"))
+    private fun saved() = library.list().single().let { library.load(it.id) }
+
+    private fun shot(name: String) {
+        rule.waitForIdle()
+        val v = rule.activity.window.decorView
+        val b = Bitmap.createBitmap(v.width, v.height, Bitmap.Config.ARGB_8888); v.draw(Canvas(b))
+        File("build/shots").apply { mkdirs() }.resolve("$name.png").outputStream().use { b.compress(Bitmap.CompressFormat.PNG, 100, it) }
+    }
+
+    /** O relógio da linha principal só anda quando pedido; sem isto os `delay` do app nunca terminam. */
+    private fun until(ms: Long, ok: () -> Boolean) = rule.waitUntil(ms) { shadowOf(Looper.getMainLooper()).idleFor(100, TimeUnit.MILLISECONDS); ok() }
+
+    private fun find(v: View): ScoreView? = v as? ScoreView ?: (v as? ViewGroup)?.let { g -> (0 until g.childCount).firstNotNullOfOrNull { find(g.getChildAt(it)) } }
+
+    /** Traço de caneta em espaços de pauta, na página 0. */
+    private fun pen(view: ScoreView, pts: List<Pair<Float, Float>>) = rule.runOnUiThread {
+        val scale = view.width / (120f + 4)         // A4 com espaço de 1,75 mm = 120 espaços; mais as margens
+        val t0 = SystemClock.uptimeMillis()
+        pts.forEachIndexed { i, (x, y) ->
+            val act = if (i == 0) MotionEvent.ACTION_DOWN else if (i == pts.lastIndex) MotionEvent.ACTION_UP else MotionEvent.ACTION_MOVE
+            val pp = MotionEvent.PointerProperties().apply { id = 0; toolType = MotionEvent.TOOL_TYPE_STYLUS }
+            val pc = MotionEvent.PointerCoords().apply { this.x = (x + 2) * scale; this.y = (y + 2) * scale; pressure = .5f; size = .1f }
+            val e = MotionEvent.obtain(t0, t0 + i * 8, act, 1, arrayOf(pp), arrayOf(pc), 0, 0, 1f, 1f, 1, 0, InputDevice.SOURCE_STYLUS, 0)
+            view.dispatchTouchEvent(e); e.recycle()
+        }
+    }
+
+    @Test fun `criar, escrever, desfazer e reabrir`() {
+        until(20000) { rule.onAllNodesWithText("Nenhuma partitura por aqui").fetchSemanticsNodes().isNotEmpty() }
+        shot("1-biblioteca-vazia")
+        rule.onNodeWithText("Nova partitura").performClick()
+        rule.onNodeWithText("Título").performTextInput("Prelúdio")
+        shot("2-nova")
+        rule.onNodeWithText("Criar").performClick()
+        until(20000) { find(rule.activity.window.decorView)?.width?.let { it > 0 } == true && rule.onAllNodesWithText("Prelúdio").fetchSemanticsNodes().isNotEmpty() }
+        rule.waitForIdle(); Thread.sleep(500)
+        val s = saved(); val l = app.pautas.core.layout.Engraver(s).layout()
+        val y = l.systems[0].staves[0].y; val x = l.systems[0].measures[0].contentX + 1.5f
+        val view = find(rule.activity.window.decorView)!!
+        fun quarter(cx: Float, cy: Float) {
+            pen(view, (0..72).map { i -> cx + .65f * (.4f + .6f * (i % 7) / 6) * cos(i * PI / 12).toFloat() to cy + .45f * (.4f + .6f * (i % 5) / 4) * sin(i * PI / 12).toFloat() })
+            pen(view, (0..10).map { cx + .6f to cy - .1f - it * .33f })
+        }
+        quarter(x, y + 3); quarter(x + 4, y + 2.5f); quarter(x + 8, y + 1.5f)
+        shot("3-tinta")
+        until(20000) { saved().bar(0, 0, 0).voices[0].isNotEmpty() }
+        assertEquals(listOf("4/4" to 67, "4/4" to 69, "4/4" to 72), saved().bar(0, 0, 0).voices[0].map { "4/4" to it.notes.single().pitch.midi })
+        shot("4-reconhecido")
+        rule.onNodeWithContentDescription("Desfazer").performClick()
+        until(20000) { saved().bar(0, 0, 0).isEmpty }
+        rule.onNodeWithContentDescription("Refazer").performClick()
+        until(20000) { saved().bar(0, 0, 0).voices[0].size == 3 }
+        rule.onNodeWithContentDescription("Mais opções").performClick(); rule.onNodeWithText("Instrumentos e volumes").performClick(); shot("5-partes")
+        rule.onNodeWithText("Fechar").performClick()
+        rule.onNodeWithContentDescription("Voltar").performClick()
+        until(20000) { rule.onAllNodesWithText("Prelúdio").fetchSemanticsNodes().isNotEmpty() }
+        shot("6-biblioteca")
+    }
+}
