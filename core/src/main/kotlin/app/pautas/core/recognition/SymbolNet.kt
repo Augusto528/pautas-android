@@ -16,6 +16,16 @@ class Stroke(val xs: FloatArray, val ys: FloatArray) {
     val h get() = y1 - y0
     val length: Float = (1 until xs.size).sumOf { hyp(xs[it] - xs[it - 1], ys[it] - ys[it - 1]).toDouble() }.toFloat()
 
+    fun scale(k: Float) = Stroke(FloatArray(xs.size) { xs[it] * k }, FloatArray(ys.size) { ys[it] * k })
+
+    /** Pontos igualmente espaçados ao longo do traço. */
+    fun even(step: Float = .06f): Pair<List<Float>, List<Float>> {
+        val px = mutableListOf(xs[0]); val py = mutableListOf(ys[0])
+        for (i in 1 until xs.size) { val n = ceil(hyp(xs[i] - xs[i - 1], ys[i] - ys[i - 1]) / step).toInt()
+            for (j in 1..n) { px += xs[i - 1] + (xs[i] - xs[i - 1]) * j / n; py += ys[i - 1] + (ys[i] - ys[i - 1]) * j / n } }
+        return px to py
+    }
+
     companion object { fun hyp(a: Float, b: Float) = sqrt(a * a + b * b) }
 }
 

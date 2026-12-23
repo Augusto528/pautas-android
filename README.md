@@ -30,8 +30,9 @@ O app procura a versão nova em [Releases](https://github.com/Augusto528/pautas-
 
 ## O que ainda é provisório
 
-- Escrita em tamanhos de 0,8 a 2,3 vezes o da pauta: semibreve, mínima e semínima sozinhas acertam de 95 a 98%; ponto de aumento dado com um toque, de 89 a 98%; ponto desenhado como bolinha grande, de 73 a 93%.
-- Reconhecimento medido com escrita real de 20 pessoas fora do treino: 93,6% dos símbolos em compassos inteiros. Pausa de semínima e fusas são os pontos fracos. Dinâmicas, acentos, fermatas e tercinas nunca foram medidos com escrita real.
+- Escrita em tamanhos de 0,8 a 2,3 vezes o da pauta: semibreve, mínima e semínima sozinhas acertam de 93 a 99%; ponto de aumento dado com um toque, de 91 a 99%; ponto desenhado como bolinha grande, de 74 a 93%.
+- Reconhecimento medido com escrita real de 20 pessoas fora do treino: 90,8% dos símbolos em compassos inteiros (a 0.2.0 fazia 91,7% na mesma medida). Pausa de semínima e fusas são os pontos fracos. Dinâmicas, acentos, fermatas e tercinas nunca foram medidos com escrita real.
+- Figuras juntas (colcheias e semicolcheias ligadas, acordes, notas apertadas): 83% dos grupos certos por inteiro, contra 33% na 0.2.0. Os grupos foram montados com cabeças e hastes reais dessas pessoas e barras desenhadas por computador, porque o conjunto não traz grupos prontos. Colcheias soltas muito apertadas e escritas grandes são o ponto fraco (52%).
 - Latência da caneta não medida num tablet de verdade.
 - Ainda não há letra de música, apoggiaturas, oitavas (8va) escritas, mudança de clave no meio do compasso nem visualização em som real.
 

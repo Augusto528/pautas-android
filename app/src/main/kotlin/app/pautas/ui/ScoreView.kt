@@ -243,6 +243,11 @@ class ScoreView(context: Context, private val model: EditorModel) : FrameLayout(
         return true
     }
 
+    override fun dispatchHoverEvent(e: MotionEvent): Boolean {
+        if (isPen(e, 0)) model.penHover(e.actionMasked != MotionEvent.ACTION_HOVER_EXIT)
+        return super.dispatchHoverEvent(e)
+    }
+
     private fun feed(e: MotionEvent) { zoom.onTouchEvent(e); if (!zoom.isInProgress) fingers.onTouchEvent(e) }
     private fun stopFingers(e: MotionEvent) { scroller.forceFinished(true); val c = MotionEvent.obtain(e).apply { action = MotionEvent.ACTION_CANCEL }; fingers.onTouchEvent(c); zoom.onTouchEvent(c); c.recycle() }
 

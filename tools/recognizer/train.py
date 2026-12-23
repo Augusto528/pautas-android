@@ -88,18 +88,39 @@ def warp(strokes, rng, strong=False):
         out.append(q + (rng.normal(0,.05,2) if len(strokes)>1 else 0) + rng.normal(0,.012*a,q.shape))
     return out
 
+def split(s):
+    """(cabeça, haste, bandeirola) de uma nota escrita em traços separados; None no que não houver."""
+    b = [np.ptp(t, axis=0) for t in s]; i = max(range(len(s)), key=lambda i: b[i][1] - 2*b[i][0])
+    if len(s) < 2 or b[i][1] < 2 or b[i][0] > .8: return None, None, None
+    x = s[i][:,0].mean(); lo, hi = s[i][:,1].min(), s[i][:,1].max(); head = flag = None
+    for k, t in enumerate(s):
+        if k == i or not (.35 < b[k].max() < 2.4): continue
+        c = (t.min(0)+t.max(0))/2; L = np.hypot(*np.diff(t, axis=0).T).sum()
+        if b[k][1] < 1.7 and (c[1] > hi-.9 and c[0] < x+.3 or c[1] < lo+.9 and c[0] > x-.3 and (len(s) == 2 or L > 2.6*b[k].max())): head = t
+        else: flag = t
+    return head, s[i], flag
+
 def heads(S):
     """Cabeças cheias escritas em traço separado da haste."""
-    r = []
-    for l, s in S:
-        if l == 'Quarter-Note' and len(s) == 2:
-            b = [np.ptp(t,axis=0) for t in s]; i = int(b[0][1] > b[1][1])
-            if b[i][1] < 1.4 and .5 < b[i][0] < 2.4 and b[1-i][1] > 2 and b[1-i][0] < .8: r.append([s[i]])
-    return r
+    return [[h] for l, s in S if l == 'Quarter-Note' and len(s) == 2 for h in [split(s)[0]] if h is not None]
+
+def flags(S):
+    return [[f] for l, s in S if l == 'Eighth-Note' and len(s) == 3 for f in [split(s)[2]] if f is not None]
+
+def stretch(l, s, rng):
+    """Haste mais comprida ou mais curta, como em acordes e notas ligadas por barra."""
+    h, t, f = split(s) if l in ('Quarter-Note', 'Half-Note') and len(s) == 2 else (None,)*3
+    if h is None or rng.random() < .5: return s
+    e = t[:,1].max() if h[:,1].mean() > t[:,1].mean() else t[:,1].min()
+    return [h, np.c_[t[:,0], e + (t[:,1]-e)*rng.uniform(.75, 1.6)]]
 
 NOTES = {'Quarter-Note','Half-Note','Eighth-Note','Sixteenth-Note','Thirty-Two-Note','Sixty-Four-Note'}
 def junk(S, rng):
     l, s = S[rng.integers(len(S))]
+    if rng.random() < .1:
+        F = flags(S)
+        if F: return F[rng.integers(len(F))]
+    if rng.random() < .3: S = [x for x in S if x[0] in NOTES]; l, s = S[rng.integers(len(S))]     # notas vizinhas
     if rng.random() < .35:
         multi = [x for x in S if len(x[1]) > 1 and x[0] not in NOTES and x[0] not in ('Dot','Whole-Half-Rest','Barline','Double-Sharp')]
         if multi:
@@ -119,12 +140,12 @@ def make(args):
     S, seed, aug = args; rng = np.random.default_rng(seed); X, Z, Y = [], [], []
     def add(s, y): a, b = raster(s); X.append((a*127).astype(np.int8)); Z.append(b); Y.append(CLASSES.index(y))
     for _ in range(max(1, aug)):
-        for l, s in S: add(warp(s, rng) if aug else s, l)
+        for l, s in S: add(warp(stretch(l, s, rng), rng) if aug else s, l)
         H = heads(S)
-        for i in range(8 if H else 0): add(warp(H[rng.integers(len(H))], rng), 'Notehead')
+        for i in range(16 if H else 0): add(warp(H[rng.integers(len(H))], rng, i % 2 == 0), 'Notehead')
         for y, v in SKELETONS.items():
             for i in range(4): add(warp(v[rng.integers(len(v))], rng, True), y)
-        for i in range(32): add(warp(junk(S, rng), rng) if aug else junk(S, rng), 'Junk')
+        for i in range(56): add(warp(junk(S, rng), rng) if aug else junk(S, rng), 'Junk')
     return np.stack(X), np.stack(Z), np.array(Y)
 
 def build(W, aug, seed):
@@ -135,7 +156,7 @@ def main():
     import jax, jax.numpy as jnp, optax
     root, out = sys.argv[1:3]; ep = int(sys.argv[3]) if len(sys.argv) > 3 else 12
     W = load(root); tr, te = W[:80], W[80:]   # escritores 81-100 nunca vistos no treino
-    Xt, Zt, Yt = build(te, 0, 9); X, Z, Y = build(tr, 8, 100)
+    Xt, Zt, Yt = build(te, 0, 9); X, Z, Y = build(tr, 10, 100)
     print('treino', X.shape, 'teste', Xt.shape, flush=True)
     rng = np.random.default_rng(0); N = len(CLASSES)
     ini = lambda *s: jnp.asarray(rng.normal(0, np.sqrt(2/np.prod(s[:-1])), s), jnp.float32)
