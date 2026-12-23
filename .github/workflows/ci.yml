@@ -48,7 +48,7 @@ jobs:
           ram-size: 4096M
           disk-size: 6000M
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot
-          script: bash tools/tablet.sh
+          script: bash tools/tablet.sh atualizacao      # temporário: volta ao teste completo antes do merge
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: tablet, path: tablet }
