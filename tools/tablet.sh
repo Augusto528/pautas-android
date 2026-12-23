@@ -44,7 +44,7 @@ locate() {  # centro do elemento com este texto ou descrição
 import re, sys
 import xml.etree.ElementTree as E
 for n in E.fromstring(sys.stdin.read()).iter("node"):
-    if sys.argv[1] in (n.get("text"), n.get("content-desc")):
+    if sys.argv[1].lower() in (n.get("text").lower(), n.get("content-desc").lower()):
         a, b, c, d = map(int, re.findall(r"\d+", n.get("bounds"))); print((a + c) // 2, (b + d) // 2); break' "$1" || true
 }
 tap() {
