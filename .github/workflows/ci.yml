@@ -28,7 +28,12 @@ jobs:
       - uses: actions/setup-java@v4
         with: { distribution: temurin, java-version: 21 }
       - uses: gradle/actions/setup-gradle@v4
-      - run: ./gradlew :app:assembleDebug :app:assembleDebugAndroidTest :app:assembleRelease --console=plain
+      - run: |
+          mkdir apks
+          ./gradlew :app:assembleDebug :app:assembleDebugAndroidTest :app:assembleRelease --console=plain
+          cp app/build/outputs/apk/release/app-release.apk apks/nova.apk
+          ./gradlew :app:assembleRelease -Pversao=0.0.1 -PenderecoAtualizacao=http://10.0.2.2:8000/latest.json --console=plain
+          cp app/build/outputs/apk/release/app-release.apk apks/antiga.apk
       - name: Liberar o KVM
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules

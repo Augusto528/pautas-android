@@ -20,9 +20,21 @@ P
 }
 adb logcat -d -s PautasTest
 
-# O APK de distribuição é reduzido pelo R8: confere que abre, cria, reconhece o toque e toca sem cair.
+# O APK de distribuição é reduzido pelo R8. Instala uma versão antiga dele, escreve, atualiza pelo próprio app
+# (um servidor local faz o papel do GitHub) e confere que a partitura continua lá e toca.
+version() { adb shell dumpsys package app.pautas | grep -m1 -o 'versionName=.*' | tr -d '\r'; }
+python3 - <<'P'
+import hashlib, json, pathlib
+b = pathlib.Path("apks/nova.apk").read_bytes()
+pathlib.Path("apks/latest.json").write_text(json.dumps({"tag_name": "v99.0.0", "body": "Teste", "assets": [{"name": "nova.apk", "size": len(b), "digest": "sha256:" + hashlib.sha256(b).hexdigest(), "browser_download_url": "http://10.0.2.2:8000/nova.apk"}]}))
+P
+python3 -m http.server 8000 --directory apks > tablet/servidor.txt 2>&1 &
+server=$!
+trap 'kill $server; adb logcat -d > tablet/logcat.txt || true; adb pull /sdcard/Download/pautas tablet/ || true' EXIT
 adb uninstall app.pautas || true
-adb install app/build/outputs/apk/release/app-release.apk
+adb install apks/antiga.apk
+adb shell appops set app.pautas REQUEST_INSTALL_PACKAGES allow
+old=$(version)
 adb logcat -c
 adb shell am start -W -n app.pautas/.MainActivity
 tap() {     # toca no elemento com este texto ou descrição
@@ -38,13 +50,21 @@ for n in E.fromstring(sys.stdin.read()).iter("node"):
     if [ -n "$p" ]; then adb shell input tap $p; return; fi
     sleep 1
   done
-  echo "não encontrei: $1"; exit 1
+  echo "não encontrei: $1; na tela:"; adb exec-out cat /sdcard/ui.xml | grep -oE ' (text|content-desc)="[^"]+"' || true
+  adb exec-out screencap -p > tablet/erro.png; cat tablet/servidor.txt; exit 1
 }
 tap "Nova partitura"; tap "Criar"; tap "Inserir notas"
 read -r w h < <(adb shell wm size | tail -1 | grep -o '[0-9]*x[0-9]*' | tr x ' ')
 [ "$w" -lt "$h" ] && { t=$w; w=$h; h=$t; }
 for i in 30 36 42; do adb shell input tap $((w * i / 100)) $((h * 36 / 100)); sleep 1; done
-tap "Tocar"; sleep 3
+tap "Voltar"; sleep 2
+adb exec-out screencap -p > tablet/atualizar.png
+tap "Atualizar"; tap "Update"
+for _ in $(seq 60); do [ "$(version)" != "$old" ] && break; sleep 1; done
+echo "$old -> $(version)"
+[ "$(version)" != "$old" ]
+adb shell am start -W -n app.pautas/.MainActivity
+tap "Sem título"; tap "Tocar"; sleep 3
 adb exec-out screencap -p > tablet/release.png
 tap "Pausar"
 adb shell pidof app.pautas

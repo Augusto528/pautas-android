@@ -1,5 +1,6 @@
 package app.pautas.ui
 
+import android.os.SystemClock
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
@@ -18,6 +19,11 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
+import app.pautas.BuildConfig
+import app.pautas.Release
+import app.pautas.Updater
 import app.pautas.core.io.Library
 import app.pautas.core.io.ScoreInfo
 import kotlinx.coroutines.Dispatchers
@@ -25,6 +31,10 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.text.DateFormat
 import java.util.Date
+
+/** Última busca por versão nova; vale enquanto o app está aberto. */
+private var found: Release? = null
+private var checkedAt = 0L
 
 @Composable
 fun LibraryScreen(library: Library, onOpen: (String) -> Unit) {
@@ -44,6 +54,23 @@ fun LibraryScreen(library: Library, onOpen: (String) -> Unit) {
     } }
     LaunchedEffect(Unit) { EditorModel.awaitSaves(); work {} }
 
+    var update by remember { mutableStateOf(found) }
+    var progress by remember { mutableStateOf<Float?>(null) }
+    /** Procura versão nova; sozinho, no máximo de hora em hora e calado quando não há internet. */
+    fun look(asked: Boolean) {
+        if (!asked && checkedAt != 0L && SystemClock.elapsedRealtime() - checkedAt < 3_600_000) return
+        scope.launch {
+            try {
+                found = Updater.check(); update = found; checkedAt = SystemClock.elapsedRealtime()
+                if (asked && found == null) notice = "Você já tem a versão mais recente." to null
+            } catch (e: Exception) {
+                if (e is kotlinx.coroutines.CancellationException) throw e
+                if (asked) notice = "Não foi possível procurar atualizações. Confira a internet e tente de novo." to null
+            }
+        }
+    }
+    LifecycleEventEffect(Lifecycle.Event.ON_START) { look(false) }
+
     val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> if (uri != null) scope.launch {
         try {
             val (id, warnings) = withContext(Dispatchers.IO) { import(context, uri).let { (s, w) -> library.create(s, folder.orEmpty()) to w } }
@@ -55,9 +82,17 @@ fun LibraryScreen(library: Library, onOpen: (String) -> Unit) {
     Scaffold(floatingActionButton = { ExtendedFloatingActionButton({ creating = true }, containerColor = MaterialTheme.colorScheme.secondary, contentColor = MaterialTheme.colorScheme.onSecondary) { Icon(Icons.Add, null); Spacer(Modifier.width(8.dp)); Text("Nova partitura") } }) { pad ->
         Column(Modifier.padding(pad).padding(horizontal = 32.dp)) {
             Row(Modifier.padding(top = 28.dp, bottom = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text("Pautas", Modifier.weight(1f), style = MaterialTheme.typography.displaySmall, fontFamily = FontFamily.Serif)
+                Text("Pautas", style = MaterialTheme.typography.displaySmall, fontFamily = FontFamily.Serif)
+                TextButton({ look(true) }, enabled = update == null) { Text("Versão ${BuildConfig.VERSION_NAME}", color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                Spacer(Modifier.weight(1f))
                 OutlinedButton({ pick.launch(arrayOf("*/*")) }) { Text("Importar") }
             }
+            update?.let { r -> UpdateCard(r, progress) { scope.launch {
+                progress = 0f
+                try { EditorModel.awaitSaves(); Updater.install(context, r) { progress = it } }
+                catch (e: Exception) { if (e is kotlinx.coroutines.CancellationException) throw e; notice = "Não foi possível atualizar: ${e.message}" to null }
+                progress = null
+            } } }
             if (folders.isNotEmpty()) Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 FilterChip(folder == null, { folder = null }, { Text("Todas") })
                 for (f in folders) FilterChip(folder == f, { folder = f }, { Text(f) })
@@ -79,6 +114,18 @@ fun LibraryScreen(library: Library, onOpen: (String) -> Unit) {
     deleting?.let { s -> AlertDialog({ deleting = null }, { TextButton({ deleting = null; work { library.delete(s.id) } }) { Text("Excluir", color = MaterialTheme.colorScheme.error) } }, dismissButton = { TextButton({ deleting = null }) { Text("Cancelar") } },
         title = { Text("Excluir \"${s.title}\"?") }, text = { Text("A partitura e todas as suas versões serão apagadas. Não dá para desfazer.") }) }
     notice?.let { (t, id) -> AlertDialog({ notice = null; id?.let(onOpen) }, { Button({ notice = null; id?.let(onOpen) }) { Text(if (id == null) "Entendi" else "Abrir") } }, text = { Text(t) }) }
+}
+
+@Composable
+private fun UpdateCard(r: Release, progress: Float?, install: () -> Unit) = Card(Modifier.fillMaxWidth().padding(bottom = 12.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer)) {
+    Row(Modifier.padding(horizontal = 20.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text("Versão ${r.version} disponível", style = MaterialTheme.typography.titleMedium)
+            Text(r.notes.ifEmpty { "Suas partituras continuam no tablet." }, style = MaterialTheme.typography.bodySmall, maxLines = 4, overflow = TextOverflow.Ellipsis)
+        }
+        Spacer(Modifier.width(16.dp))
+        Button(install, enabled = progress == null) { Text(when { progress == null -> "Atualizar"; progress < 1f -> "Baixando ${(progress * 100).toInt()}%"; else -> "Instalando" }) }
+    }
 }
 
 @Composable
