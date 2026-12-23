@@ -11,8 +11,13 @@ android {
         applicationId = "app.pautas"
         minSdk = 29
         targetSdk = 36
-        versionCode = 1
-        versionName = "0.1.0"
+        // -Pversao e -PenderecoAtualizacao existem para o teste de atualização em tools/tablet.sh
+        val version = providers.gradleProperty("versao").getOrElse("0.2.0")
+        versionName = version
+        versionCode = version.split('.').fold(0) { a, n -> a * 100 + n.toInt() }
+        val updates = providers.gradleProperty("enderecoAtualizacao")
+        buildConfigField("String", "UPDATE_URL", "\"${updates.getOrElse("https://api.github.com/repos/Augusto528/pautas-android/releases/latest")}\"")
+        manifestPlaceholders["cleartext"] = updates.isPresent
         ndk { abiFilters += listOf("arm64-v8a", "x86_64") }
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -21,7 +26,7 @@ android {
     if (keystore != null) signingConfigs.create("test") { storeFile = file(keystore); storePassword = System.getenv("PAUTAS_KEYSTORE_PASSWORD"); keyAlias = "pautas"; keyPassword = storePassword }
     buildTypes { release { isMinifyEnabled = true; signingConfig = signingConfigs.getByName(if (keystore != null) "test" else "debug"); proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro") } }
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
-    buildFeatures { compose = true }
+    buildFeatures { compose = true; buildConfig = true }
     externalNativeBuild { cmake { path = file("src/main/cpp/CMakeLists.txt"); version = "3.22.1" } }
     androidResources { noCompress += "sf2" }
     testOptions { unitTests { isIncludeAndroidResources = true } }

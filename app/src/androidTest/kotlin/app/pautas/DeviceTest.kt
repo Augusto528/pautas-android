@@ -81,7 +81,7 @@ class DeviceTest {
             pen(view, (0..10).map { cx + .6f to cy - .1f - it * .33f })
         }
         sh("mkdir -p $OUT"); sh("screencap -p $OUT/3-tinta.png")
-        rule.waitUntil(15000) { voice().size >= 3 }
+        try { rule.waitUntil(15000) { voice().size >= 3 } } catch (e: Throwable) { sh("screencap -p $OUT/4-falhou.png"); throw e }
         shot("4-reconhecido")
         Log.i("PautasTest", "reconhecido: " + voice().map { e -> "${e.dur.base} " + e.notes.map { it.pitch.midi } })
         assertEquals(listOf(67, 69, 72), voice().map { it.notes.single().pitch.midi })

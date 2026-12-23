@@ -165,7 +165,8 @@ class EditorModel(context: Context, private val library: Library, val id: String
 
     // ---- toque na partitura (coordenadas da página) ----
 
-    fun hit(page: Int, x: Float, y: Float): Long? = doc?.layout?.events?.values?.filter { it.page == page && x > it.x - .6f && x < it.x + 1.9f && y > it.top - .6f && y < it.bottom + .6f }
+    /** [reach]: até que distância do centro da figura vale; a borracha usa menos, para não levar a vizinha. */
+    fun hit(page: Int, x: Float, y: Float, reach: Float = 1.25f): Long? = doc?.layout?.events?.values?.filter { it.page == page && abs(x - it.x - .65f) < reach && y > it.top - .6f && y < it.bottom + .6f }
         ?.minByOrNull { e -> abs(e.x + .6f - x) + (e.heads.minOfOrNull { abs(it.y - y) } ?: 0f) }?.id
 
     fun spotAt(page: Int, x: Float, y: Float): Spot? {
@@ -239,6 +240,7 @@ class EditorModel(context: Context, private val library: Library, val id: String
             // penStart cancela este trabalho; aqui a caneta está parada e a partitura não mudou
             if (d.score !== score) { schedule(); return@launch }
             pending.removeAll(fresh.toSet()); rejected.clear(); r.rejected.mapTo(rejected) { batch[it] }
+            interpreter.accept(r)
             if (r.score !== d.score) edit { r.score }
             r.message?.let { messages.trySend(it) }
             if (pending.isNotEmpty()) schedule()

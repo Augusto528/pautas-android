@@ -51,6 +51,39 @@ class HomusEval {
         File("build/render").mkdirs(); javax.imageio.ImageIO.write(img, "png", File("build/render/heads.png"))
     }
 
+    /** Uma figura por compasso, escrita em tamanhos diferentes, com e sem ponto (na mesma leva ou depois do reconhecimento). */
+    @Test fun `figuras e pontos em varios tamanhos`() {
+        if (root == null) return
+        val figs = mapOf("Whole-Note" to Base.WHOLE, "Half-Note" to Base.HALF, "Quarter-Note" to Base.QUARTER)
+        val ws = writers(81..100); var worst = 1f
+        for (k in listOf(.8f, 1f, 1.4f, 1.8f, 2.3f)) for ((name, base) in figs) for (mode in listOf("só", "ponto", "ponto depois", "toque depois")) {
+            val rnd = Random(5); var ok = 0; var n = 0; val got = HashMap<String, Int>()
+            for (w in ws) for ((_, raw) in w.filter { it.first == name }) {
+                fun List<Stroke>.sized() = map { s -> Stroke(FloatArray(s.xs.size) { s.xs[it] * k }, FloatArray(s.ys.size) { s.ys[it] * k }) }
+                val fig = raw.sized()
+                val ids = Ids(); val ed = Edits(ids); var s = ed.newScore("", "", listOf("violin"), if (base == Base.WHOLE && mode != "só") TimeSig(6, 4) else TimeSig(4, 4), bars = 2)
+                val l = Engraver(s).layout(); val y = l.systems[0].staves[0].y; val m = l.systems[0].measures[0]
+                val pos = 1 + rnd.nextInt(7)
+                val hy = if (base == Base.WHOLE) (fig.minOf { it.y0 } + fig.maxOf { it.y1 }) / 2 else HeadFinder.find(fig, false).headY
+                val x0 = m.contentX + 1 + rnd.nextFloat() * 3
+                val ink = fig.map { it.move(x0 - fig.minOf { a -> a.x0 }, y + pos / 2f - hy) }
+                val hx = if (base == Base.WHOLE) ink.maxOf { it.x1 } else HeadFinder.find(ink, false).headX + .7f * k
+                val d = (if (mode == "toque depois") listOf(Stroke(floatArrayOf(0f, .03f), floatArrayOf(0f, .02f))) else w.filter { it.first == "Dot" }.let { it[rnd.nextInt(it.size)].second }.sized())
+                val dot = d.map { it.move(hx + (.35f + rnd.nextFloat() * .7f) * k - d.minOf { a -> a.x0 }, y + pos / 2f + (rnd.nextFloat() - .6f) * .8f * k - (d.minOf { a -> a.y0 } + d.maxOf { a -> a.y1 }) / 2) }
+                val ip = InkInterpreter(ed, ids)
+                var kinds: List<String>
+                if (mode == "só" || mode == "ponto") ip.apply(s, l, 0, if (mode == "só") ink else ink + dot).let { s = it.score; kinds = it.labels }
+                else { val a = ip.apply(s, l, 0, ink); ip.accept(a); val b = ip.apply(a.score, Engraver(a.score).layout(), 0, a.rejected.map { ink[it] } + dot); s = b.score; kinds = a.labels + b.labels }
+                val v = s.bar(0, 0, 0).voices[0].filter { !it.isRest }
+                n++
+                if (v.size == 1 && v[0].dur == Duration(base, if (mode == "só") 0 else 1) && v[0].notes.size == 1) ok++ else (kinds.joinToString("+") + " " + v.joinToString(" ") { it.dur.base.name + ".".repeat(it.dur.dots) + "x" + it.notes.size }).let { got[it] = (got[it] ?: 0) + 1 }
+            }
+            worst = minOf(worst, ok / n.toFloat())
+            println("tamanho $k $name $mode: ${ok * 100 / n}% ${got.entries.sortedByDescending { it.value }.take(3).joinToString { "${it.value}x ${it.key}" }}")
+        }
+        assertTrue(worst > .7f, "$worst")
+    }
+
     /** Escreve compassos com símbolos reais lado a lado e confere o que entrou na partitura. */
     @Test fun `compassos escritos por escritores ineditos`() {
         if (root == null) return

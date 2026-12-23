@@ -113,7 +113,7 @@ class Edits(private val newId: () -> Long) {
                         if (e.id !in ids) e
                         else if (e.isRest && e.dur.tuplet == null) null
                         else Event(e.id, e.dur)
-                    }.let { out -> if (out.all { it.isRest } && v.any { !it.isRest && it.id in ids }) emptyList() else out }
+                    }
                 }.dropLastWhile { it.isEmpty() }.ifEmpty { listOf(emptyList()) })
             })
         })

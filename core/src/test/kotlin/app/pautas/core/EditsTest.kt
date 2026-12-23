@@ -12,6 +12,16 @@ class EditsTest {
     private fun Score.show(m: Int) = v(m).joinToString(" ") { e -> (if (e.isRest) "r" else e.notes.joinToString("+") { "cdefgab"[it.pitch.step].toString() + it.pitch.octave + if (it.tie) "~" else "" }) + ":" + e.dur.base.name + ".".repeat(e.dur.dots) }
     private fun at(m: Int, i: Int) = Loc(0, 0, m, 0, i)
 
+    @Test fun `apagar uma pausa deixa as outras`() {
+        val ids = Ids(); val ed = Edits(ids)
+        var s = ed.newScore("", "", listOf("violin"), bars = 2).fill(0, 0, listOf("r:q r:e r:h", "c5:q r:q r:h"), ids)
+        fun v(m: Int) = s.bar(0, 0, m).voices[0].map { it.dur.base }
+        s = ed.delete(s, setOf(s.bar(0, 0, 0).voices[0][1].id)); assertEquals(listOf(Base.QUARTER, Base.HALF), v(0))
+        s = ed.delete(s, setOf(s.bar(0, 0, 0).voices[0][1].id)); assertEquals(listOf(Base.QUARTER), v(0))
+        s = ed.delete(s, setOf(s.bar(0, 0, 0).voices[0][0].id)); assertEquals(emptyList(), v(0))
+        s = ed.delete(s, setOf(s.bar(0, 0, 1).voices[0][0].id)); assertEquals(listOf(Base.QUARTER, Base.QUARTER, Base.HALF), v(1))   // a nota vira pausa, as pausas ficam
+    }
+
     @Test fun `inserir desloca e consome pausas finais mas recusa excesso`() {
         val s = ed.insert(score("c4:q e4:q r:h"), at(0, 1), parse("d4:q", ids)[0])
         assertEquals("c4:QUARTER d4:QUARTER e4:QUARTER", s.show(0))
