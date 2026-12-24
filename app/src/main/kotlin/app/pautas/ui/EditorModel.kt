@@ -178,10 +178,10 @@ class EditorModel(context: Context, private val library: Library, val id: String
     /** Cifra em edição, ou o lugar de uma nova. */
     var chordSpot by mutableStateOf<Mark.Chord?>(null)
 
-    /** Cifra na nota escolhida ou no início do compasso marcado. */
+    /** Cifra na nota escolhida ou no primeiro lugar livre do compasso marcado. */
     fun chordHere() {
         val l = score!!.locate().firstOrNull { it.second.id in selection }?.first
-        chordSpot = if (l != null) Mark.Chord(l.part, l.staff, l.measure, score!!.voice(l).take(l.index).sumOf { it.ticks }) else spot?.let { Mark.Chord(it.part, it.staff, it.measure, 0) }
+        chordSpot = if (l != null) Mark.Chord(l.part, l.staff, l.measure, score!!.voice(l).take(l.index).sumOf { it.ticks }) else spot?.let { p -> Mark.Chord(p.part, p.staff, p.measure, score!!.run { nextChord(p.part, p.staff, p.measure, bar(p.part, p.staff, p.measure).chords.lastOrNull()?.tick ?: -1) } ?: 0) }
     }
 
     /** A pessoa segurou o "+" do fim da partitura: perguntar quantos compassos. */

@@ -227,7 +227,11 @@ class AppTest {
         until(20000) { rule.onAllNodesWithText("Compasso 1").fetchSemanticsNodes().isNotEmpty() }; rule.onNodeWithContentDescription("Tocar o trecho selecionado").assertExists()
         rule.onNodeWithText("Compasso 1").performClick(); rule.onNodeWithText("Fine no fim").performScrollTo().performClick()
         rule.onNodeWithText("Nenhum").performScrollTo().performClick(); rule.onNodeWithText("D.S. al Fine, volta ao segno").performClick(); rule.onNodeWithText("Falta marcar o segno", substring = true).assertExists(); shot("k-saltos")
-        until(20000) { now().measures[0].let { it.fine && it.jump == Jump.DS_FINE } }; rule.onNodeWithText("Fechar").performClick()
+        rule.onNodeWithContentDescription("Alargar o compasso").performScrollTo().performClick(); rule.onNodeWithText("Largura: 25% a mais").assertExists(); shot("k-largura")
+        until(20000) { now().measures[0].let { it.fine && it.jump == Jump.DS_FINE && it.wide == 1 } }; rule.onNodeWithText("Fechar").performClick()
+        // várias cifras no mesmo compasso, sem sair da tela
+        rule.onNodeWithText("Cifra").performClick(); for (c in listOf("Am", "D7", "G")) { rule.onNode(hasSetTextAction()).performTextReplacement(c); rule.onNodeWithText("Salvar e pôr outra neste compasso").performScrollTo().performClick(); rule.waitForIdle() }
+        rule.onNode(hasSetTextAction()).performTextReplacement("Em"); shot("k-cifras"); rule.onNodeWithText("Salvar").performClick(); until(20000) { now().bar(0, 0, 0).chords.size == 4 }; shot("k-quatro-cifras")
         rule.onNodeWithContentDescription("Opções de reprodução").performClick(); rule.onNodeWithText("Contar um compasso antes").performClick(); shot("l-reproducao"); rule.onNodeWithText("100% do andamento").performClick()
 
         rule.onNodeWithContentDescription("Compartilhar").performClick(); shot("m-compartilhar"); rule.onAllNodesWithText("Compartilhar")[1].performClick()

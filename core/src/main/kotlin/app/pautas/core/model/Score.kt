@@ -199,6 +199,8 @@ data class Measure(
     val toCoda: Boolean = false,
     val fine: Boolean = false,
     val jump: Jump? = null,
+    /** Quanto a pessoa alargou o compasso, em passos de um quarto da largura. */
+    val wide: Int = 0,
 )
 
 /** Conteúdo de um compasso em uma pauta. As vozes podem estar incompletas: o que falta soa como pausa. */
@@ -272,6 +274,22 @@ data class Score(
 
     /** Capacidade do compasso em ticks. */
     fun capacity(m: Int) = measures[m].length ?: times[m].ticks
+
+    /** Lugares para cifras no compasso [m], dos tempos e figuras às divisões cada vez menores: não há limite de cifras por compasso. */
+    fun chordGrid(part: Int, staff: Int, m: Int): List<List<Int>> {
+        val cap = capacity(m); val beat = times[m].beat
+        val first = (bar(part, staff, m).voices.flatMap { v -> v.runningFold(0) { t, e -> t + e.ticks } } + (0 until cap step beat)).filter { it < cap }.distinct().sorted()
+        val steps = generateSequence(if (beat % TPQ != 0 && beat % (TPQ * 3 / 2) == 0) beat / 3 else beat / 2) { it / 2 }.takeWhile { it >= TPQ / 16 }
+        return listOf(first) + steps.map { (0 until cap step it).toList() }
+    }
+
+    /** Os tempos, as figuras e a primeira divisão; as menores só quando o resto está ocupado. */
+    fun chordPlaces(part: Int, staff: Int, m: Int): List<Int> { val taken = bar(part, staff, m).chords.map { it.tick }; val g = chordGrid(part, staff, m)
+        return g.runningReduce { a, b -> (a + b).distinct().sorted() }.drop(1).let { l -> l.firstOrNull { p -> p.any { it !in taken } } ?: l.last() } }
+
+    /** Lugar livre para mais uma cifra: de preferência depois de [tick] e num tempo. */
+    fun nextChord(part: Int, staff: Int, m: Int, tick: Int): Int? { val taken = bar(part, staff, m).chords.map { it.tick }; val g = chordGrid(part, staff, m).map { l -> l.filter { it !in taken } }
+        return g[0].firstOrNull { it > tick } ?: g[0].firstOrNull() ?: g.firstNotNullOfOrNull { l -> l.firstOrNull { it > tick } } ?: g.firstNotNullOfOrNull { it.firstOrNull() } }
 
     fun writtenKey(part: Part, m: Int) = if (concert && !part.inst.drums) keys[m] else part.inst.writtenKey(keys[m])
 

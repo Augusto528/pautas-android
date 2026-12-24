@@ -16,7 +16,7 @@ class ChordReader(private val net: SymbolNet = default) {
         for (first in 1..minOf(PER, n)) {
             // a tônica dá a medida: na rede, maiúsculas têm 2,5 espaços
             val h = if (prefix.isEmpty()) s.subList(0, first).let { l -> l.maxOf { it.y1 } - l.minOf { it.y0 } } else size
-            if (h < 1f) continue
+            if (h < .7f) continue
             val seen = HashMap<Int, List<Pair<Char, Float>>>()
             fun letters(i: Int, j: Int) = seen.getOrPut(i * 64 + j) {
                 val p = net.classify(s.subList(i, j).map { it.scale(2.5f / h) })

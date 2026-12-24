@@ -206,6 +206,11 @@ fun MeasureDialog(m: EditorModel, s: Score, at: Spot, onClose: () -> Unit) {
         }
         Choice("Salto no fim do compasso", ms.jump, listOf<Pair<Jump?, String>>(null to "Nenhum") + Jump.entries.map { it to it.label + if (it.segno) ", volta ao segno" else ", volta ao começo" }, Modifier.fillMaxWidth()) { j -> change { it.copy(jump = j) } }
         jumpProblem(s)?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(if (ms.wide == 0) "Largura automática" else "Largura: ${ms.wide * 25}% a mais", Modifier.weight(1f))
+            PaletteButton("Estreitar o compasso", enabled = ms.wide > 0, icon = Icons.Down) { change { it.copy(wide = it.wide - 1) } }
+            PaletteButton("Alargar o compasso", enabled = ms.wide < 12, icon = Icons.Up) { change { it.copy(wide = it.wide + 1) } }
+        }
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Choice("Casa", ms.volta, listOf(null to "Nenhuma", 1 to "1ª vez", 2 to "2ª vez", 3 to "3ª vez"), Modifier.weight(1f)) { v -> change { it.copy(volta = v) } }
             Choice("Barra final", ms.barline, listOf(Barline.NORMAL to "Simples", Barline.DOUBLE to "Dupla", Barline.FINAL to "Final"), Modifier.weight(1f)) { v -> change { it.copy(barline = v) } }
@@ -243,11 +248,13 @@ fun ChordDialog(m: EditorModel, s: Score, at: Mark.Chord, onClose: () -> Unit) {
     var t by remember(at) { mutableStateOf(old.orEmpty()) }
     var tick by remember(at) { mutableIntStateOf(at.tick) }
     val good = Chords.clean(t) != null
-    fun put(text: String) { if (m.edit { q -> setChord(if (tick != at.tick && old != null) setChord(q, at.part, at.staff, at.measure, at.tick, "") else q, at.part, at.staff, at.measure, tick, text) }) onClose() }
-    Panel("Cifra no compasso ${at.measure + 1}", onClose, "Salvar", { put(t) }, true, good) {
+    fun put(text: String) = m.edit { q -> setChord(if (tick != at.tick && old != null) setChord(q, at.part, at.staff, at.measure, at.tick, "") else q, at.part, at.staff, at.measure, tick, text) }
+    val free = s.chordPlaces(at.part, at.staff, at.measure).filter { p -> p != tick && bar.chords.none { it.tick == p } }
+    Panel("Cifra no compasso ${at.measure + 1}", onClose, "Salvar", { if (put(t)) onClose() }, true, good) {
         OutlinedTextField(t, { t = it }, Modifier.fillMaxWidth(), label = { Text("Cifra") }, placeholder = { Text("F#m7, Bb/D, C7M…") }, singleLine = true, isError = t.isNotBlank() && !good,
             supportingText = { Text(if (t.isBlank() || good) "Comece com a letra de A a G. Use # para sustenido, b para bemol e / para o baixo." else "Isto não é uma cifra que o app conheça.") })
-        Choice("Lugar no compasso", tick, places(s, at.measure, bar, tick).filter { p -> p == at.tick || bar.chords.none { it.tick == p } }.map { it to "Tempo " + beatName(s, at.measure, it) }, Modifier.fillMaxWidth()) { tick = it }
+        Choice("Lugar no compasso", tick, (free + tick + at.tick).distinct().sorted().map { it to "Tempo " + beatName(s, at.measure, it) }, Modifier.fillMaxWidth()) { tick = it }
+        OutlinedButton({ if (put(t)) m.chordSpot = m.score!!.nextChord(at.part, at.staff, at.measure, tick)?.let { at.copy(tick = it) } }, enabled = good) { Text("Salvar e pôr outra neste compasso") }
         if (old != null) OutlinedButton({ if (m.edit { setChord(it, at.part, at.staff, at.measure, at.tick, "") }) onClose() }) { Text("Retirar esta cifra", color = MaterialTheme.colorScheme.error) }
     }
 }

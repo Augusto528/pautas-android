@@ -81,12 +81,16 @@ class InkInterpreter(private val edits: Edits, private val newId: () -> Long, pr
         /** Escreve [text] na pauta [sp], no instante em que a tinta [p] começa. */
         fun put(p: List<Int>, text: String, sys: SystemPos, sp: StaffPos) {
             val q = box(p); val mp = sys.measures.last { it === sys.measures[0] || it.x0 <= q[0] + 1 }; val m = mp.index; val cap = out.capacity(m); val beat = score.times[m].beat
-            // a cifra vale a partir da nota ou do tempo mais perto do começo dela
             val notes = layout.events.values.filter { it.page == page && it.loc.measure == m }.map { it.tick to it.x }
-            val free = (0 until cap step beat).map { it to mp.xAt(it, cap) } + notes
-            val open = free.filter { (t, _) -> done.keys.none { it.part == sp.part && it.staff == sp.staff && it.measure == m && it.tick >= t } }
-            val tick = (open.filter { it in notes && abs(it.second - q[0]) < 1.8f }.ifEmpty { open }.minByOrNull { abs(it.second - q[0]) } ?: return).first
-                .let { t -> if (t == beat && notes.isEmpty() && out.bar(sp.part, sp.staff, m).chords.isEmpty()) 0 else t }      // sozinha num compasso vazio, é do começo dele
+            val there = out.bar(sp.part, sp.staff, m).chords.mapNotNull { c -> Mark.Chord(sp.part, sp.staff, m, c.tick).let { k -> (done[k] ?: layout.chordBox(k))?.let { k to it } } }
+            // escrita por cima de outra, toma o lugar dela; ao lado, entra antes ou depois, sem limite por compasso
+            val over = there.firstOrNull { (k, o) -> k !in done && min(o[2], q[2]) - max(o[0], q[0]) > .5f * min(o[2] - o[0], q[2] - q[0]) }?.first?.tick
+            val after = there.filter { it.second[0] <= q[0] }.maxOfOrNull { it.first.tick } ?: -1; val until = there.filter { it.second[0] > q[0] }.minOfOrNull { it.first.tick } ?: cap
+            // a cifra vale a partir da nota ou do tempo mais perto do começo dela; sem um livre, da divisão do tempo
+            val tick = over ?: ((listOf((0 until cap step beat).map { it to mp.xAt(it, cap) } + notes) + out.chordGrid(sp.part, sp.staff, m).drop(1).map { l -> l.map { it to mp.xAt(it, cap) } })
+                .map { l -> l.filter { it.first > after && it.first < until } }.firstOrNull { it.isNotEmpty() } ?: return)
+                .let { open -> open.filter { it in notes && abs(it.second - q[0]) < 1.8f }.ifEmpty { open }.minBy { abs(it.second - q[0]) }.first }
+                .let { t -> if (t == beat && notes.isEmpty() && there.isEmpty()) 0 else t }      // sozinha num compasso vazio, é do começo dele
             out = edits.setChord(out, sp.part, sp.staff, m, tick, text); used += p; done[Mark.Chord(sp.part, sp.staff, m, tick)] = q
         }
         for (f in fixes.filter { it.kind == CHORD }.sortedBy { box(it.strokes)[0] }) { val b = box(f.strokes); val (sys, sp) = lines.firstOrNull { it.second.y > (b[1] + b[3]) / 2 } ?: lines.last(); put(f.strokes, f.text!!, sys, sp) }
@@ -100,10 +104,10 @@ class InkInterpreter(private val edits: Edits, private val newId: () -> Long, pr
                 for (i in l.sortedBy { strokes[it].x0 }) { if (strokes[i].x0 - x > gap) r += mutableListOf(i) else r.last() += i; x = max(x, strokes[i].x1) }; return r }
             fun root(g: List<Int>): List<Pair<List<Int>, ChordReader.Read>>? {
                 val b = box(g)
-                if (b[3] - b[1] !in 1f..9f || (b[1] + b[3]) / 2 > sp.y - 1 || sp.y - b[3] > max(2.2f, b[1] - floor + 1)) return null
+                if (b[3] - b[1] !in .7f..9f || (b[1] + b[3]) / 2 > sp.y - 1 || sp.y - b[3] > max(2.2f, b[1] - floor + 1)) return null
                 // perto de uma cabeça de nota é acidente, articulação ou parte dela
                 if (layout.events.values.any { e -> e.page == page && e.loc.part == sp.part && e.loc.staff == sp.staff && e.x > b[0] - 1.5f && e.x < b[2] + .5f && e.heads.any { it.y < b[3] } }) return null
-                reader.read(g.map { strokes[it] })?.takeIf { it.p > SURE && it.size in 1f..7f }?.let { return listOf(g to it) }
+                reader.read(g.map { strokes[it] })?.takeIf { it.p > SURE && it.size in .7f..7f }?.let { return listOf(g to it) }
                 val parts = split(g, .3f * tall)
                 return if (parts.size > 1 && parts.size < 6) parts.map { p -> reader.read(p.map { strokes[it] })?.takeIf { it.p > SURE }?.let { p to it } ?: return null } else null
             }
@@ -138,14 +142,14 @@ class InkInterpreter(private val edits: Edits, private val newId: () -> Long, pr
         val anchors = onPage.filter { it.stemX != null && score.event(it.loc).dur.base.ordinal >= Base.QUARTER.ordinal }
             .map { StemAnchor(it.id, it.stemX!!, it.tipY, if (it.up) it.bottom else it.top) }
         val known = fixes.flatMap { it.strokes }.toSet(); val free = strokes.indices.filter { it !in known }; val ink = free.map { strokes[it] }
-        val seg = if (free.isEmpty()) Segments(emptyList(), emptyList(), emptyList(), 0f) else segmenter.segment(ink, anchors, listOfNotNull(knownHand, guess(ink)?.takeIf { it / knownHand !in .85f..1.18f }), ::top)
+        val seg = if (free.isEmpty()) Segments(emptyList(), emptyList(), emptyList(), 0f, knownHand) else segmenter.segment(ink, anchors, listOfNotNull(knownHand, guess(ink)?.takeIf { it / knownHand !in .85f..1.18f }), ::top)
         val st = seg.strokes.toMutableList(); val origin = seg.origin.map { free[it] }.toMutableList()
         // o que a pessoa corrigiu entra pronto, no meio do que foi lido
         val sure = fixes.filter { it.kind != "Junk" }.associateBy { f -> val g = f.strokes.map { strokes[it] }; val from = st.size; st += g; origin += f.strokes
             Found(f.kind, List(g.size) { from + it }, 1f, g.minOf { it.x0 }, g.minOf { it.y0 }, g.maxOf { it.x1 }, g.maxOf { it.y1 }) }
-        val joined = join(seg.found); val last = last; var hand = knownHand
+        val joined = join(seg.found); val last = last; var hand = seg.hand
         joined.mapNotNull { f -> when (f.kind) { "Quarter-Note", "Half-Note" -> (f.y1 - f.y0) / 3.5f; "Whole-Note" -> (f.x1 - f.x0) / 1.45f; else -> null } }.sorted()
-            .let { if (it.isNotEmpty()) hand = it[it.size / 2].coerceIn(.7f, 2.5f) }
+            .let { if (it.isNotEmpty()) hand = it[it.size / 2].coerceIn(SMALL, 2.5f) }
 
         /** Notas e pausas já na partitura a que um ponto em (x, y) pode pertencer, com a distância. */
         fun dotted(x: Float, y: Float): Long? {
@@ -155,7 +159,7 @@ class InkInterpreter(private val edits: Edits, private val newId: () -> Long, pr
         }
         val found = (joined + sure.keys).sortedBy { it.x0 }.let { l -> l.map { f -> if (f in sure) return@map f
             // borrão pequeno à direita de uma figura é ponto de aumento, não outra cabeça nem pausa
-            val small = max(f.x1 - f.x0, f.y1 - f.y0) < hand * when (f.kind) { "Notehead" -> .95f; "Whole-Half-Rest" -> 1f; "Whole-Note", "Dot" -> .8f; else -> 0f }
+            val small = max(f.x1 - f.x0, f.y1 - f.y0) < max(hand, .75f * hand + .25f) * when (f.kind) { "Notehead" -> .95f; "Whole-Half-Rest" -> 1f; "Whole-Note", "Dot" -> .8f; else -> 0f }
             if (small && f.shape == null && (l.any { o -> o !== f && (o.kind in NOTE || o.kind in REST) && f.cx - o.cx > .5f && f.cx - o.cx < 1 + 2.4f * hand } || dotted(f.cx, f.cy) != null)) f.named("Dot") else f
         } }
         var out = score
@@ -189,8 +193,8 @@ class InkInterpreter(private val edits: Edits, private val newId: () -> Long, pr
         }
         for (f in loose) {
             // cabeça avulsa: entra no acorde da haste vizinha ou vale como semibreve/semínima
-            val host = news.filter { it.headY != null && it.base != Base.WHOLE && abs(it.x - f.cx) < 1.3f * max(1f, hand) && f.cy > it.f.y0 - 1.2f && f.cy < it.f.y1 + 1.2f }.minByOrNull { abs(it.x - f.cx) }
-                ?: news.filter { it.f.kind == f.kind && abs(it.x - f.cx) < .9f && abs(it.headY!! - f.cy) < 8 }.minByOrNull { abs(it.x - f.cx) }
+            val host = news.filter { it.headY != null && it.base != Base.WHOLE && abs(it.x - f.cx) < 1.3f * hand && f.cy > it.f.y0 - 1.2f * min(1f, hand) && f.cy < it.f.y1 + 1.2f * min(1f, hand) }.minByOrNull { abs(it.x - f.cx) }
+                ?: news.filter { it.f.kind == f.kind && abs(it.x - f.cx) < .9f * min(1f, hand) && abs(it.headY!! - f.cy) < 8 }.minByOrNull { abs(it.x - f.cx) }
             if (host != null) host.extra += (f.shape?.headY ?: f.cy) to f
             else news += New(f, if (f.kind == "Notehead") Base.QUARTER else Base.WHOLE, f.cx, f.cy, true, f.cx)
         }
@@ -269,10 +273,16 @@ class InkInterpreter(private val edits: Edits, private val newId: () -> Long, pr
             val (sys, sp) = layout.staffAt(page, y)!!
             return Triple(sys, sp, sys.measures.lastOrNull { it.x0 <= x } ?: sys.measures[0])
         }
-        for ((_, group) in news.groupBy { n -> measureAt(n.x, n.headY ?: n.f.cy).let { (_, sp, m) -> Triple(sp.part, sp.staff, m.index) } }) {
+        fun New.value(): Duration {
+            val b = if (headY == null) base else Base.entries.getOrNull(max(base.ordinal, if (flags > 0) Base.QUARTER.ordinal + flags else 0)) ?: Base.N64
+            return Duration(b, min(dots, 2).coerceAtMost(Base.N64.ordinal - b.ordinal))
+        }
+        val home = home(news.map { n -> val (sys, sp, mp) = measureAt(n.x, n.headY ?: n.f.cy); Placed(n.x, n.stemX, n.value().ticks, sys, sp, mp) }, out, voice, layout, hand, found.filter { it.kind == Found.BEAM })
+            .let { l -> news.withIndex().associate { (i, n) -> n to l[i] } }
+        for ((_, group) in news.groupBy { n -> home.getValue(n).let { Triple(it.sp.part, it.sp.staff, it.mp.index) } }) {
             // Sinais que caem no fim de um compasso alteram os índices, por isso tudo é relido de [out].
             for (n in group.sortedBy { it.x }) {
-                val (_, sp, mp) = measureAt(n.x, n.headY ?: n.f.cy)
+                val (sp, mp) = home.getValue(n).let { it.sp to it.mp }
                 // vale a clave escrita agora à esquerda da nota ou, sem ela, a última desenhada
                 val sys = layout.systems.first { it.page == page && sp in it.staves }
                 val clefTop = (clefsNow.filter { (f, s, _) -> s === sp && f.cx < n.x }.maxByOrNull { it.first.cx }?.third ?: layout.clefAt(sys, sp, n.x)).let { layout.topAt(sys, sp, n.x, it) }
@@ -285,8 +295,8 @@ class InkInterpreter(private val edits: Edits, private val newId: () -> Long, pr
                     val l0 = Loc(sp.part, sp.staff, mp.index, voice, 0)
                     val evs = out.voice(l0)
                     // coluna já ocupada por nota: acrescenta ao acorde
-                    val same = if (n.headY == null) null else evs.firstOrNull { e -> !e.isRest && layout.events[e.id]?.let { abs(it.x + .6f - n.x) < .95f } == true }
-                        ?: group.firstOrNull { it.id != 0L && it.headY != null && abs(it.x - n.x) < .8f && it !== n }?.let { g -> evs.firstOrNull { it.id == g.id } }
+                    val same = if (n.headY == null) null else evs.firstOrNull { e -> !e.isRest && layout.events[e.id]?.let { abs(it.x + .6f - n.x) < .6f + .35f * min(1f, hand) } == true }
+                        ?: group.firstOrNull { it.id != 0L && it.headY != null && abs(it.x - n.x) < .8f * min(1f, hand) && it !== n }?.let { g -> evs.firstOrNull { it.id == g.id } }
                     if (same != null) {
                         val l = l0.copy(index = evs.indexOf(same))
                         for (y in n.heads()) out = edits.toggleNote(out, same.id, pitch(y, l))
@@ -295,10 +305,8 @@ class InkInterpreter(private val edits: Edits, private val newId: () -> Long, pr
                     }
                     val index = evs.indexOfLast { e -> (layout.events[e.id]?.takeIf { it.loc.measure == mp.index }?.let { it.x + .6f } ?: news.firstOrNull { it.id == e.id }?.x ?: Float.MAX_VALUE) < n.x } + 1
                     val l = l0.copy(index = index)
-                    val base = if (n.headY == null) n.base else Base.entries.getOrNull(max(n.base.ordinal, if (n.flags > 0) Base.QUARTER.ordinal + n.flags else 0)) ?: Base.N64
-                    val dots = min(n.dots, 2).coerceAtMost(Base.N64.ordinal - base.ordinal)
                     val notes = n.heads().map { Note(pitch(it, l)) }.distinctBy { it.pitch.diatonic }.sortedBy { it.pitch }
-                    val e = Event(newId(), Duration(base, dots), notes, n.arts.toSet())
+                    val e = Event(newId(), n.value(), notes, n.arts.toSet())
                     out = edits.insert(out, l, e)
                     n.id = e.id; touched += e.id
                 }
@@ -413,6 +421,29 @@ class InkInterpreter(private val edits: Edits, private val newId: () -> Long, pr
         return InkResult(out, bad.sorted(), message, touched, found.map { it.kind }, hand, written, groups = found.map { f -> f.strokes.map { origin[it] }.distinct() })
     }
 
+    /** Figura nova e o compasso em que a caneta a pôs. */
+    private class Placed(val x: Float, val stemX: Float, val ticks: Int, val sys: SystemPos, val sp: StaffPos, val mp: MeasurePos) { fun at(m: MeasurePos) = Placed(x, stemX, ticks, sys, sp, m) }
+
+    /**
+     * A escrita que passa da barra continua no compasso que ainda não encheu: a figura que encosta na barra, a ligada por
+     * [beams] a uma de dentro e as que vêm logo em seguida. Só vale enquanto couber e se o compasso seguinte estiver vazio até ali.
+     */
+    private fun home(l: List<Placed>, s: Score, voice: Int, layout: Layout, hand: Float, beams: List<Found>): List<Placed> {
+        val out = l.toMutableList(); val spilled = mutableSetOf<Int>()
+        for (i in l.indices.sortedBy { l[it].x }) { val n = l[i]
+            val prev = n.sys.measures.lastOrNull { it.index < n.mp.index } ?: continue
+            fun mine(m: MeasurePos) = l.indices.filter { it != i && l[it].sp === n.sp && out[it].mp === m && l[it].x < n.x }
+            val inside = mine(prev); val before = s.bar(n.sp.part, n.sp.staff, prev.index).voices.getOrElse(voice) { emptyList() }
+            val last = inside.maxByOrNull { l[it].x }
+            if (before.isEmpty() && last == null || mine(n.mp).isNotEmpty()) continue
+            if (before.dropLastWhile { it.isRest }.sumOf { it.ticks } + inside.sumOf { l[it].ticks } + n.ticks > s.capacity(prev.index)) continue
+            if (s.bar(n.sp.part, n.sp.staff, n.mp.index).voices.flatten().any { e -> layout.events[e.id]?.let { it.x < n.x } == true }) continue
+            fun on(b: Found, x: Float) = x > b.x0 - .6f * hand && x < b.x1 + .6f * hand
+            if (n.x - n.mp.x0 < .75f * hand.coerceIn(.8f, 1.2f) || last != null && (beams.any { on(it, l[last].stemX) && on(it, n.stemX) } || last in spilled && n.x - l[last].x < 3.2f * hand)) { out[i] = n.at(prev); spilled += i }
+        }
+        return out
+    }
+
     /** Sinal escrito depois da música do compasso vale para o compasso seguinte. */
     private fun target(f: Found, mp: MeasurePos, layout: Layout, sp: StaffPos, s: Score): Int {
         val after = s.bar(sp.part, sp.staff, mp.index).voices.flatten().any { e -> layout.events[e.id]?.let { it.loc.measure == mp.index && it.x < f.cx } == true }
@@ -422,9 +453,9 @@ class InkInterpreter(private val edits: Edits, private val newId: () -> Long, pr
     /** Tamanho da letra pelos traços: hastes de 3,5 espaços, corrigidas pelas cabeças, porque num acorde ou grupo a haste é mais comprida. */
     private fun guess(strokes: List<Stroke>): Float? {
         fun List<Float>.mid() = if (isEmpty()) null else sorted()[size / 2]
-        val stem = strokes.filter { it.h > 1.9f && it.w < it.h * .7f }.map { it.h }.mid() ?: return null
-        val head = strokes.filter { max(it.w, it.h) in max(.4f, .08f * stem)..0.6f * stem && it.h > .2f * it.w && it.h < 2.2f * it.w }.map { max(it.w, it.h) / 1.2f }.mid()
-        return (stem / 3.5f).let { if (head == null) it else it.coerceIn(.8f * head, 1.25f * head) }.coerceIn(.7f, 2.5f)
+        val stem = strokes.filter { it.h > 1.9f && it.w < it.h * .7f || it.h > 3.4f * SMALL && it.w < it.h * .3f }.map { it.h }.mid() ?: return null
+        val head = strokes.filter { max(it.w, it.h) in max(min(.4f, .115f * stem), .08f * stem)..0.6f * stem && it.h > .2f * it.w && it.h < 2.2f * it.w }.map { max(it.w, it.h) / 1.2f }.mid()
+        return (stem / 3.5f).let { if (head == null) it else it.coerceIn(.8f * head, 1.25f * head) }.coerceIn(SMALL, 2.5f)
     }
 
     private fun scratch(s: Stroke, evs: List<EventPos>, layout: Layout, page: Int): Set<Mark>? {
@@ -447,8 +478,8 @@ class InkInterpreter(private val edits: Edits, private val newId: () -> Long, pr
     /** Cabeça e haste escritas longe demais uma da outra para o agrupamento: junta a haste solta à cabeça na sua ponta. */
     private fun join(l: List<Found>): List<Found> {
         val out = l.toMutableList()
-        for (b in l) if (b.kind == "Barline" && b.y1 - b.y0 in 1.8f..12f) {
-            val k = ((b.y1 - b.y0) / 3.5f).coerceIn(.7f, 2.5f)
+        for (b in l) if (b.kind == "Barline" && b.y1 - b.y0 in 3f * SMALL..12f) {
+            val k = ((b.y1 - b.y0) / 3.5f).coerceIn(SMALL, 2.5f)
             fun gap(f: Found) = max(f.x0 - b.cx, b.cx - f.x1)
             fun end(f: Found) = listOf(b.y0, b.y1).any { it > f.y0 - .6f * k && it < f.y1 + .6f * k }
             val h = out.filter { (it.kind == "Whole-Note" || it.kind == "Notehead" || it.kind == "Dot" && it.x1 - it.x0 > .35f * k && gap(it) < .3f * k) && gap(it) < .8f * k && end(it) }.minByOrNull(::gap) ?: continue
@@ -461,6 +492,8 @@ class InkInterpreter(private val edits: Edits, private val newId: () -> Long, pr
     private companion object {
         /** Segurança mínima para aceitar uma cifra. */
         const val SURE = .3f
+        /** Menor letra aceita, em relação à haste de 3,5 espaços. */
+        const val SMALL = .35f
         const val CHORD = "Cifra"
         val NOTE = mapOf("Whole-Note" to Base.WHOLE, "Half-Note" to Base.HALF, "Quarter-Note" to Base.QUARTER, "Eighth-Note" to Base.EIGHTH,
             "Sixteenth-Note" to Base.N16, "Thirty-Two-Note" to Base.N32, "Sixty-Four-Note" to Base.N64)

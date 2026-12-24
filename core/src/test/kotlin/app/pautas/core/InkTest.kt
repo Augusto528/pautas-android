@@ -117,6 +117,35 @@ class InkTest {
         assertEquals("g4:QUARTER g4:QUARTER g4:EIGHTH a4:EIGHTH", show(1).substringBefore(" r:"))
     }
 
+    @Test fun `a letra pequena vale o mesmo que a grande`() {
+        for (k in listOf(.4f, .55f, .75f)) {
+            s = ed.newScore("", "", listOf("violin"), bars = 2); l = Engraver(s).layout(); val a = x(0) + 1
+            fun small(i: Int, h: Float) = listOf(ring(a + i * 2f * k, y + h, .65f * k, .45f * k, 3f), path(a + (i * 2 + .62f) * k to y + h, a + (i * 2 + .66f) * k to y + h - 3.4f * k))
+            val r = InkInterpreter(ed, ids).apply(s, l, 0, small(0, 3f) + small(2, 2.5f) + small(4, 2f)); s = r.score
+            assertEquals("g4:QUARTER a4:QUARTER b4:QUARTER", show(0), "tamanho $k: ${r.labels}")
+        }
+    }
+
+    @Test fun `o compasso guarda espaco ate encher, e o que passa da barra fica nele`() {
+        fun wide(m: Int) = l.systems[0].measures[m].let { it.x1 - it.contentX }
+        s = ed.newScore("", "", listOf("piano"), bars = 8).fill(0, 1, listOf("c3:q c3:q c3:q c3:q"), ids); l = Engraver(s).layout()
+        var free = Float.MAX_VALUE
+        for (n in 1..3) { s = s.fill(0, 0, listOf(List(n) { "g4:q" }.joinToString(" ")), ids); l = Engraver(s).layout()
+            free = minOf(free, l.systems[0].measures[0].x1 - pos(0, n - 1).right); assertTrue(wide(0) >= 17, "$n: ${wide(0)}") }
+        assertTrue(free > 6.5f, "$free")
+        // a cabeça em cima da barra completa o compasso; bem depois dela, já é do outro
+        val bar = l.systems[0].measures[0].x1; val before = s
+        write(quarter(bar + .3f, y + 2)); assertEquals("g4:QUARTER g4:QUARTER g4:QUARTER b4:QUARTER", show(0)); assertEquals("", show(1))
+        s = before; l = Engraver(s).layout(); write(quarter(bar + 2.5f, y + 2)); assertEquals("b4:QUARTER", show(1))
+        // quatro semicolcheias ligadas que começam dentro e terminam fora
+        s = before; l = Engraver(s).layout(); val a = bar - 3.5f
+        write(*Array(4) { i -> listOf(head(a + i * 2, y + 2), path(a + i * 2 + .62f to y + 1.9f, a + i * 2 + .66f to y - 1.5f)) }, listOf(path(a + .5f to y - 1.5f, a + 6.8f to y - 1.5f), path(a + .5f to y - .8f, a + 6.8f to y - .8f)))
+        assertEquals(before.bar(0, 0, 0).voices[0].size + 4, s.bar(0, 0, 0).voices[0].size, show(0) + " | " + show(1)); assertEquals("", show(1))
+        // cheio, volta ao tamanho natural; alargado pela pessoa, cresce
+        val full = Engraver(before.fill(0, 0, listOf("g4:q g4:q g4:q g4:q"), ids)).layout().systems[0].measures.size; assertTrue(full >= Engraver(before).layout().systems[0].measures.size)
+        s = ed.editMeasure(before, 0) { it.copy(wide = 4) }; val w = wide(0); l = Engraver(s).layout(); assertTrue(wide(0) > w * 1.3f, "$w ${wide(0)}")
+    }
+
     @Test fun `ligadura de valor e de expressao`() {
         s = s.fill(0, 0, listOf("a4:q a4:q c5:h"), ids); l = Engraver(s).layout()
         fun arc(a: EventPos, b: EventPos) = listOf(Stroke(FloatArray(20) { a.x + .6f + (b.x - a.x) * it / 19 }, FloatArray(20) { y + 5.2f + 1.1f * sin(it * PI / 19).toFloat() }))
