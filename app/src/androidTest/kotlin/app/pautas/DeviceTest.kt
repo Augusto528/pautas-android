@@ -138,7 +138,10 @@ class DeviceTest {
         fun chords() = library.load(id).bar(0, 0, 1).chords.map { it.text }
         try { rule.waitUntil(15000) { chords() == listOf("F") } } catch (e: Throwable) { sh("screencap -p $OUT/9-cifra-falhou.png"); throw e }
         val n = library.load(id).measures.size; SystemClock.sleep(1000); val end = Engraver(library.load(id)).layout()
-        end.systems.last().let { s -> assertEquals(0, s.page); minOf(s.measures.last().x1 + 2.6f, end.pages[0].w - 2) to s.staves[0].y + 2 }.let { pen(view, listOf(it, it)) }
+        // o fim da página fica abaixo da tela: o dedo rola até o limite, e a conta parte dele
+        val mid = at[0] + view.width / 2; repeat(4) { sh("input swipe $mid ${at[1] + view.height * 9 / 10} $mid ${at[1] + view.height / 10} 200") }; SystemClock.sleep(1500)
+        val up = view.height / k - (end.pages[0].h + 2) * end.pages.size - 4
+        end.systems.last().let { s -> minOf(s.measures.last().x1 + 2.6f, end.pages[0].w - 2) to s.staves[0].y + 2 + s.page * (end.pages[0].h + 2) + up }.let { pen(view, listOf(it, it)) }
         try { rule.waitUntil(15000) { library.load(id).measures.size == n + 4 } } catch (e: Throwable) { sh("screencap -p $OUT/9-mais-falhou.png"); throw e }
         shot("9-cifra-e-mais")
         // a impressão abre a tela do Android com as páginas da partitura
