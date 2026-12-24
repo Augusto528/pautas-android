@@ -54,16 +54,16 @@ class DeviceTest {
     private fun find(v: View): ScoreView? = v as? ScoreView ?: (v as? ViewGroup)?.let { g -> (0 until g.childCount).firstNotNullOfOrNull { find(g.getChildAt(it)) } }
     private fun menu(item: String) { rule.onNodeWithContentDescription("Mais opções").performClick(); rule.onNodeWithText(item).performClick() }
 
-    private fun pen(view: ScoreView, pts: List<Pair<Float, Float>>) {
+    private fun pen(view: ScoreView, pts: List<Pair<Float, Float>>, tool: Int = MotionEvent.TOOL_TYPE_STYLUS) {
         // na linha principal: a View usa um vetor compartilhado para esta conta
         val at = IntArray(2); rule.runOnUiThread { view.getLocationOnScreen(at) }
         val scale = view.width / 124f       // página de 120 espaços e margem de 2 de cada lado
         val t0 = SystemClock.uptimeMillis()
         pts.forEachIndexed { i, (x, y) ->
             val act = when (i) { 0 -> MotionEvent.ACTION_DOWN; pts.lastIndex -> MotionEvent.ACTION_UP; else -> MotionEvent.ACTION_MOVE }
-            val pp = MotionEvent.PointerProperties().apply { id = 0; toolType = MotionEvent.TOOL_TYPE_STYLUS }
+            val pp = MotionEvent.PointerProperties().apply { id = 0; toolType = tool }
             val pc = MotionEvent.PointerCoords().apply { this.x = at[0] + (x + 2) * scale; this.y = at[1] + (y + 2) * scale; pressure = .5f; size = .1f }
-            val e = MotionEvent.obtain(t0, SystemClock.uptimeMillis(), act, 1, arrayOf(pp), arrayOf(pc), 0, 0, 1f, 1f, 0, 0, InputDevice.SOURCE_STYLUS, 0)
+            val e = MotionEvent.obtain(t0, SystemClock.uptimeMillis(), act, 1, arrayOf(pp), arrayOf(pc), 0, 0, 1f, 1f, 0, 0, if (tool == MotionEvent.TOOL_TYPE_FINGER) InputDevice.SOURCE_TOUCHSCREEN else InputDevice.SOURCE_STYLUS, 0)
             assertTrue("evento de caneta recusado", ui.injectInputEvent(e, true)); e.recycle()
         }
     }
@@ -138,10 +138,11 @@ class DeviceTest {
         fun chords() = library.load(id).bar(0, 0, 1).chords.map { it.text }
         try { rule.waitUntil(15000) { chords() == listOf("F") } } catch (e: Throwable) { sh("screencap -p $OUT/9-cifra-falhou.png"); throw e }
         val n = library.load(id).measures.size; SystemClock.sleep(1000); val end = Engraver(library.load(id)).layout()
-        // o fim da página fica abaixo da tela: o dedo rola até o limite, e a conta parte dele
-        val mid = at[0] + view.width / 2; repeat(4) { sh("input swipe $mid ${at[1] + view.height * 9 / 10} $mid ${at[1] + view.height / 10} 200") }; SystemClock.sleep(1500)
-        val up = view.height / k - (end.pages[0].h + 2) * end.pages.size - 4
-        end.systems.last().let { s -> minOf(s.measures.last().x1 + 2.6f, end.pages[0].w - 2) to s.staves[0].y + 2 + s.page * (end.pages[0].h + 2) + up }.let { pen(view, listOf(it, it)) }
+        val plus = end.systems.last().let { s -> assertEquals(0, s.page); minOf(s.measures.last().x1 + 2.6f, end.pages[0].w - 2) to s.staves[0].y + 2 }
+        // o botão pode estar abaixo da tela: o dedo arrasta a página e para, sem embalo
+        val high = view.height / k; val drag = maxOf(0f, plus.second + 2 - high * .6f)
+        if (drag > 0) pen(view, (0..80).map { 60f to high * .9f - 2 - drag * minOf(it, 20) / 20 }, MotionEvent.TOOL_TYPE_FINGER)
+        SystemClock.sleep(800); (plus.first to plus.second - drag).let { pen(view, listOf(it, it)) }
         try { rule.waitUntil(15000) { library.load(id).measures.size == n + 4 } } catch (e: Throwable) { sh("screencap -p $OUT/9-mais-falhou.png"); throw e }
         shot("9-cifra-e-mais")
         // a impressão abre a tela do Android com as páginas da partitura
