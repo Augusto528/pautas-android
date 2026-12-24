@@ -1,5 +1,6 @@
 package app.pautas.ui
 
+import android.net.Uri
 import android.os.SystemClock
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -91,17 +92,17 @@ fun LibraryScreen(library: Library, onTrain: () -> Unit, onOpen: (String) -> Uni
     }
     LifecycleEventEffect(Lifecycle.Event.ON_START) { look(false) }
 
-    val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> if (uri != null) scope.launch {
-        try {
-            val a = withContext(Dispatchers.IO) { import(context, uri, library, folder.orEmpty()) }
-            if (a.notice == null) onOpen(a.open!!) else { notice = a.notice to a.open; if (a.open == null) work {} }
-        } catch (e: Exception) { if (e is kotlinx.coroutines.CancellationException) throw e; notice = "Não foi possível importar: ${e.message}" to null }
-    } }
+    var arriving by remember { mutableStateOf<List<Uri>>(emptyList()) }
+    val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { arriving = it }
+    if (arriving.isNotEmpty()) ImportFlow(library, arriving, folder.orEmpty()) { a -> arriving = emptyList()
+        if (a.open != null && a.notice == null) onOpen(a.open) else { a.notice?.let { notice = it to a.open }; work {} }
+    }
+    var sending by remember { mutableStateOf(false) }
 
     var packing by remember { mutableStateOf(false) }
     /** Junta a biblioteca num arquivo e abre a lista de apps que podem recebê-lo. */
     fun carry() { packing = true; scope.launch {
-        try { withContext(Dispatchers.IO) { EditorModel.awaitSaves(); prepare(context, "pautas-biblioteca.zip", library::pack) }.let { send(context, it, "application/zip") } }
+        try { withContext(Dispatchers.IO) { EditorModel.awaitSaves(); prepare(context, listOf("pautas-biblioteca.zip" to library::pack)) }.let { send(context, it, "application/zip") } }
         catch (e: Exception) { if (e is kotlinx.coroutines.CancellationException) throw e; notice = "Não foi possível juntar as partituras: ${e.message}" to null }
         packing = false
     } }
@@ -121,6 +122,7 @@ fun LibraryScreen(library: Library, onTrain: () -> Unit, onOpen: (String) -> Uni
                         for (f in folders) RailItem(f, Icons.Folder, on = folder == f, count = list.orEmpty().count { it.folder == f }) { folder = f }
                     }
                 }
+                if (!list.isNullOrEmpty()) RailItem("Enviar partituras ao Drive", Icons.Share) { sending = true }
                 if (!list.isNullOrEmpty()) RailItem(if (packing) "Juntando..." else "Levar tudo para outro aparelho", Icons.Share) { if (!packing) carry() }
                 RailItem("Treinar com minha letra", Icons.Pen, onClick = onTrain)
                 RailItem("Versão ${BuildConfig.VERSION_NAME}", Icons.Refresh, Modifier.padding(bottom = 16.dp)) { if (update == null) look(true) }
@@ -147,6 +149,7 @@ fun LibraryScreen(library: Library, onTrain: () -> Unit, onOpen: (String) -> Uni
     moving?.let { s -> TextPrompt("Pasta", s.folder, if (folders.isEmpty()) "Nome da pasta" else folders.joinToString(", "), { moving = null }) { f -> moving = null; work { library.move(s.id, f) } } }
     deleting?.let { s -> AlertDialog({ deleting = null }, { TextButton({ deleting = null; work { library.delete(s.id) } }) { Text("Excluir", color = MaterialTheme.colorScheme.error) } }, dismissButton = { TextButton({ deleting = null }) { Text("Cancelar") } },
         title = { Text("Excluir \"${s.title}\"?") }, text = { Text("A partitura e todas as suas versões serão apagadas. Não dá para desfazer.") }) }
+    if (sending) SendDialog(library, list.orEmpty().filter { folder == null || it.folder == folder }) { sending = false; if (it != null) notice = it to null }
     notice?.let { (t, id) -> AlertDialog({ notice = null; id?.let(onOpen) }, { Button({ notice = null; id?.let(onOpen) }) { Text(if (id == null) "Entendi" else "Abrir") } }, text = { Text(t) }) }
 }
 
@@ -187,7 +190,7 @@ private fun Empty(create: () -> Unit, import: () -> Unit) {
                 painter.draw(this, listOf(app.pautas.core.layout.Glyph(0xE1D5, w / 2, 2f)), PagePainter.NOTE); restore() } } }
         Text("Nenhuma partitura por aqui", style = MaterialTheme.typography.headlineSmall)
         Text("Crie uma e escreva com a caneta, ou importe um arquivo MusicXML, MIDI ou Pautas.", Modifier.padding(horizontal = 24.dp, vertical = 8.dp), color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
-        Row(Modifier.padding(top = 12.dp), Arrangement.spacedBy(12.dp)) { Button(create) { Text("Criar partitura") }; OutlinedButton(import) { Text("Importar arquivo") } }
+        Row(Modifier.padding(top = 12.dp), Arrangement.spacedBy(12.dp)) { Button(create) { Text("Criar partitura") }; OutlinedButton(import) { Text("Importar arquivos") } }
     }
 }
 

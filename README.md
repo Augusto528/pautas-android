@@ -34,7 +34,9 @@ Cada pull request compila, roda os testes locais e repete o roteiro num emulador
 - **Transpor a partitura:** no menu, de uma oitava abaixo a uma acima: notas, armaduras e cifras, menos a percussão.
 - **Tocar:** o botão com a porcentagem abre o andamento, a contagem de um compasso, o som das cifras e a repetição do trecho. Com notas selecionadas, o botão de tocar da barra de baixo toca só do primeiro ao último compasso delas.
 - **Compartilhar:** PDF, MusicXML, MIDI, áudio ou projeto direto para WhatsApp, e-mail e outros apps, ou salvo num arquivo.
-- **Levar para outro aparelho:** na biblioteca, "Levar tudo para outro aparelho" junta as partituras num `pautas-biblioteca.zip`, com um MusicXML por partitura. No outro aparelho, Android ou iPad, abra o arquivo com o Pautas ou use **Importar**: as partituras entram como novas, sem substituir nenhuma.
+- **Levar para outro aparelho:** na biblioteca, "Levar tudo para outro aparelho" junta as partituras num `pautas-biblioteca.zip`, com um MusicXML por partitura. No outro aparelho, Android ou iPad, abra o arquivo com o Pautas ou use **Importar**.
+- **Pasta no Google Drive:** "Enviar partituras ao Drive" manda as escolhidas, uma por arquivo `Título.musicxml`, pela lista de apps do Android; escolha o Drive e a pasta. Para pegar, **Importar** e marque quantos arquivos quiser. O seletor do Android mostra o Drive quando o app dele está instalado. Até onde sabemos, o Drive não deixa outro app listar uma pasta inteira, então é a pessoa quem marca os arquivos, também para conferir repetidas antes de enviar.
+- **Repetidas** (`core/io/Shelf.kt`): "mesma música" compara o MusicXML regravado, sem o título; "mesmo título" ignora maiúsculas. Nada é pulado nem trocado sem confirmação. Substituir na biblioteca guarda a partitura anterior nas versões; substituir na pasta grava por cima do arquivo.
 
 ## Visual
 

@@ -52,7 +52,7 @@ import kotlin.math.abs
 import kotlin.math.roundToInt
 
 @Composable
-private fun Panel(title: String, onClose: () -> Unit, confirm: String = "Fechar", onConfirm: () -> Unit = onClose, dismiss: Boolean = false, enabled: Boolean = true, scroll: Boolean = true, wide: Boolean = false, body: @Composable ColumnScope.() -> Unit) = Dialog(onClose, DialogProperties(usePlatformDefaultWidth = false)) {
+internal fun Panel(title: String, onClose: () -> Unit, confirm: String = "Fechar", onConfirm: () -> Unit = onClose, dismiss: Boolean = false, enabled: Boolean = true, scroll: Boolean = true, wide: Boolean = false, body: @Composable ColumnScope.() -> Unit) = Dialog(onClose, DialogProperties(usePlatformDefaultWidth = false)) {
     Surface(Modifier.padding(24.dp).widthIn(max = if (wide) 1000.dp else 640.dp).fillMaxWidth(), MaterialTheme.shapes.extraLarge, shadowElevation = 12.dp) { Column(Modifier.padding(start = 28.dp, end = 28.dp, top = 24.dp, bottom = 20.dp)) {
         Text(title, Modifier.padding(bottom = 16.dp).semantics { heading() }, style = MaterialTheme.typography.headlineSmall)
         Column(Modifier.weight(1f, false).then(if (scroll) Modifier.verticalScroll(rememberScrollState()) else Modifier), verticalArrangement = Arrangement.spacedBy(12.dp), content = body)
@@ -432,7 +432,7 @@ fun ExportDialog(m: EditorModel, s: Score, onClose: () -> Unit) {
         }
     }
     fun share(k: Export) { progress = 0f; error = null; scope.launch {
-        try { val f = withContext(Dispatchers.Default) { prepare(context, fileName(s, k, m.only)) { o -> write(context, o, k, s, m.only, m.newId, m.chordSound) { progress = it } } }; send(context, f, k.mime); onClose() }
+        try { val f = withContext(Dispatchers.Default) { prepare(context, listOf(fileName(s, k, m.only) to { o -> write(context, o, k, s, m.only, m.newId, m.chordSound) { progress = it } })) }; send(context, f, k.mime); onClose() }
         catch (e: Exception) { if (e is kotlinx.coroutines.CancellationException) throw e; error = "Não foi possível compartilhar: ${e.message}" }
         progress = null
     } }

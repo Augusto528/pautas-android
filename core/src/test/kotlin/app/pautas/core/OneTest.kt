@@ -97,8 +97,25 @@ class OneTest {
         val s = ed.setChord(new(2).fill(0, 0, listOf("c5:q d5:q r:h", "g5:w"), ids), 0, 0, 0, 0, "Am7")
         a.create(s.copy(title = "Valsa/1"), "Aulas"); a.create(s.copy(title = "Valsa/1"), "Aulas"); a.create(s.copy(title = "")); b.create(s.copy(title = "Minha"))
         val data = ByteArrayOutputStream().also(a::pack).toByteArray(); assertTrue(Library.isPack(data)); assertFalse(Library.isPack("MThd".toByteArray()))
-        assertEquals(3 to emptyList(), b.unpack(data)); val l = b.list(); assertEquals(4, l.size); assertEquals(2, l.count { it.title == "Valsa/1" && it.folder == "Aulas" })
+        val (found, out) = Library.read(data, "x"); assertEquals(3, found.size); assertEquals(emptyList(), out + found.flatMap { it.warnings }); found.forEach { b.create(it.score, it.folder) }; val l = b.list(); assertEquals(4, l.size); assertEquals(2, l.count { it.title == "Valsa/1" && it.folder == "Aulas" })
         b.load(l.first { it.folder == "Aulas" }.id).let { q -> assertEquals("Am7", q.bar(0, 0, 0).chords[0].text); assertEquals(s.locate().map { it.second.notes }.toList(), q.locate().map { it.second.notes }.toList()) }
+    }
+
+    @Test fun `partituras repetidas sao achadas pela musica ou pelo titulo`() {
+        val lib = Library(File("build/one-c").apply { deleteRecursively() }); val full = sample(); val id = lib.create(full)
+        val other = lib.create(new(4).fill(0, 0, listOf("c5:q"), ids).copy(title = "Valsa"))
+        fun shelf() = Shelf(lib.list(), { it.title }, { lib.load(it.id) })
+        fun trip(s: Score) = Library.read(Library.xml(s), "x").first.single().score
+        // ida e volta, mesmo com outro título e sem as anotações, é a mesma música
+        shelf().find(trip(full).copy(title = "Outro nome"))!!.let { assertTrue(it.same); assertEquals(id, it.of.id) }
+        assertTrue(shelf().find(trip(trip(full)))!!.same)
+        // mesmo título com uma nota a mais
+        shelf().find(new(4).fill(0, 0, listOf("c5:q d5:q"), ids).copy(title = " valsa "))!!.let { assertFalse(it.same); assertEquals(other, it.of.id) }
+        assertNull(shelf().find(new(4).fill(0, 0, listOf("e5:q"), ids).copy(title = "Nova")))
+        val sh = shelf(); assertEquals("Valsa (2)", sh.free("Valsa")); assertEquals("Nova", sh.free("Nova")); sh.add(sh.find(full)!!.of.copy(title = "Valsa (2)")); assertEquals("Valsa (3)", sh.free("Valsa (2)"))
+        // substituir guarda a anterior, com as anotações
+        lib.replace(id, trip(full)); assertEquals(emptyList(), lib.load(id).drawings); assertEquals(full.drawings, lib.loadVersion(lib.versions(id).single()).drawings)
+        FileNames(listOf("valsa")).let { n -> assertEquals("Valsa (2)", n.next("Valsa")); assertEquals("Valsa (3)", n.next("Valsa")); assertEquals("a_b", n.next("a/b")) }
     }
 
     // ---- correção do reconhecimento ----
