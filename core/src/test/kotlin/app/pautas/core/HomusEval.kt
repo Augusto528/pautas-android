@@ -120,7 +120,7 @@ class HomusEval {
         if (root == null) return
         val figs = mapOf("Whole-Note" to Base.WHOLE, "Half-Note" to Base.HALF, "Quarter-Note" to Base.QUARTER)
         val ws = writers(81..100); var worst = 1f
-        for (k in listOf(.8f, 1f, 1.4f, 1.8f, 2.3f)) for ((name, base) in figs) for (mode in listOf("só", "ponto", "ponto depois", "toque depois")) {
+        for (k in listOf(.4f, .5f, .65f, .8f, 1f, 1.4f, 1.8f, 2.3f)) for ((name, base) in figs) for (mode in listOf("só", "ponto", "ponto depois", "toque depois")) {
             val rnd = Random(5); var ok = 0; var n = 0; val got = HashMap<String, Int>()
             for (w in ws) for ((_, raw) in w.filter { it.first == name }) {
                 fun List<Stroke>.sized() = map { s -> Stroke(FloatArray(s.xs.size) { s.xs[it] * k }, FloatArray(s.ys.size) { s.ys[it] * k }) }

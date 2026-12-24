@@ -20,7 +20,7 @@ class Found(val kind: String, val strokes: List<Int>, val p: Float, val x0: Floa
 }
 
 /** [strokes]: traços já divididos, na escala da página; [origin]: índice do traço original de cada um. [cost]: quanto menor, mais plausível. */
-class Segments(val strokes: List<Stroke>, val origin: List<Int>, val found: List<Found>, val cost: Float)
+class Segments(val strokes: List<Stroke>, val origin: List<Int>, val found: List<Found>, val cost: Float, val hand: Float)
 
 /**
  * Agrupa traços em símbolos. Barras de ligação, ligaduras, garfos e as cabeças extras de um acorde saem por geometria;
@@ -30,9 +30,10 @@ class Segments(val strokes: List<Stroke>, val origin: List<Int>, val found: List
  */
 class Segmenter(private val net: SymbolNet) {
 
-    /** [staffTop]: y da linha superior da pauta mais próxima de um y. Entre os tamanhos de letra em [hands], fica o mais plausível. */
+    /** [staffTop]: y da linha superior da pauta mais próxima de um y. Entre os tamanhos de letra em [hands], o primeiro já conhecido, fica o mais plausível. */
     fun segment(input: List<Stroke>, stems: List<StemAnchor>, hands: List<Float>, staffTop: (Float) -> Float): Segments =
-        hands.map { Pass(input, stems, it, staffTop).run() }.minBy { it.cost }
+        // medida pela letra grande, a escrita miúda parece ter menos símbolos: o tamanho bem maior que o outro paga por traço
+        hands.map { Pass(input, stems, it, staffTop).run() }.minBy { it.cost + if (it.hand * .7f > hands.min()) .4f * input.size * ln(hands[0] / hands.min()) else 0f }
 
     /** Trecho quase vertical de um traço ([stroke] < 0: haste já na página), de cima para baixo. */
     private class Stem(val stroke: Int, val xa: Float, val ya: Float, val xb: Float, val yb: Float) { fun x(y: Float) = xa + (xb - xa) * ((y - ya) / (yb - ya)).coerceIn(0f, 1f) }
@@ -61,7 +62,7 @@ class Segmenter(private val net: SymbolNet) {
             for (i in found.indices) found[i].let { f -> if (f.shape == null && f.kind.endsWith("-Note")) f.strokes.firstNotNullOfOrNull { mates[it] }?.takeIf { it.first in f.strokes }
                 ?.let { (_, sh) -> found[i] = Found(f.kind, f.strokes, f.p, f.x0, f.y0, f.x1, f.y1, sh) } }
             fun Found.page() = Found(kind, strokes, p, x0 * hand, y0 * hand, x1 * hand, y1 * hand, shape?.let { NoteShape(it.headX * hand, it.headY * hand, it.up) })
-            return Segments(st.map { it.scale(hand) }, origin, found.map { it.page() }.sortedBy { it.x0 }, cost)
+            return Segments(st.map { it.scale(hand) }, origin, found.map { it.page() }.sortedBy { it.x0 }, cost, hand)
         }
 
         /** Custo de separar uma haste da sua cabeça ou da sua bandeirola, ou de ler os dois como outra coisa. */

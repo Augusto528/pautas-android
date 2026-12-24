@@ -6,6 +6,9 @@ import app.pautas.core.io.Library
 import app.pautas.core.io.MusicXml
 import app.pautas.core.layout.*
 import app.pautas.core.model.*
+import app.pautas.core.recognition.*
+import kotlin.math.cos
+import kotlin.math.sin
 import kotlin.test.*
 
 class ChordsTest {
@@ -27,6 +30,21 @@ class ChordsTest {
         val c = s.inConcert(true); assertEquals(listOf("0:C 960:Em7/B", "0:F"), c.show()); assertEquals(s, c.inConcert(false))
         s = ed.erase(s, setOf(Mark.Chord(0, 0, 0, 0))); assertEquals("960:F#m7/C#", s.show()[0])
         assertEquals("960:A", s.chord(0, 960, "A").show()[0])
+    }
+
+    @Test fun `nao ha limite de cifras por compasso`() {
+        var s = ed.newScore("", "", listOf("violin"), bars = 2); val names = listOf("C", "Am", "Dm", "G7", "Em", "A7", "F", "Fm", "Bb", "D7")
+        var tick = -1; for (c in names) { tick = s.nextChord(0, 0, 0, tick)!!; s = ed.setChord(s, 0, 0, 0, tick, c) }
+        assertEquals(names.size, s.bar(0, 0, 0).chords.size); assertEquals(names.take(4), names.indices.take(4).map { i -> s.bar(0, 0, 0).chords.first { it.tick == i * TPQ }.text })
+        val l = Engraver(s).layout(); s.bar(0, 0, 0).chords.map { l.chordBox(Mark.Chord(0, 0, 0, it.tick))!! }.zipWithNext { a, b -> assertTrue(a[2] < b[0]) }
+        assertTrue(ed.newScore("", "", listOf("violin"), TimeSig(6, 8), bars = 1).chordGrid(0, 0, 0).flatten().all { it % (TPQ / 16) == 0 })
+        // à mão, uma de cada vez, sempre à direita da anterior e apesar de uma só figura no compasso
+        s = ed.newScore("", "", listOf("violin"), bars = 2).fill(0, 0, listOf("g4:w"), ids); val ink = InkInterpreter(ed, ids)
+        for (n in 1..6) { val at = Engraver(s).layout(); val y = at.systems[0].staves[0].y - 6; val last = s.bar(0, 0, 0).chords.lastOrNull()?.let { at.chordBox(Mark.Chord(0, 0, 0, it.tick))!![2] }
+            val x = last?.plus(1.5f) ?: (at.systems[0].measures[0].contentX + 1)
+            val c = Stroke(FloatArray(20) { x + 1 + cos(-.8 - it * 4.7 / 19).toFloat() }, FloatArray(20) { y + 1.3f * sin(-.8 - it * 4.7 / 19).toFloat() })
+            val r = ink.apply(s, at, 0, listOf(c), 0, listOf(Fix(listOf(0), "Cifra", text = names[n]))); s = r.score
+            assertEquals(names.subList(1, n + 1), s.bar(0, 0, 0).chords.map { it.text }, "$n") }
     }
 
     @Test fun `acompanha a mudanca de formula mesmo em compassos sem notas`() {

@@ -1,3 +1,4 @@
-Guarde todas as partituras numa pasta do Google Drive e pegue as que quiser em qualquer aparelho.
-Enviar partituras ao Drive: escolha quais, uma por arquivo. Importar agora aceita vários arquivos de uma vez.
-Repetidas: ao enviar e ao importar, o app mostra as partituras repetidas e pergunta se deve pular, substituir ou manter as duas. Substituir na biblioteca guarda a anterior em Versões.
+O compasso guarda espaço para escrever até estar completo, em vez de encolher perto do fim. Na tela do compasso dá para alargá-lo mais.
+A figura escrita em cima da barra, ou ligada a uma de dentro, fica no compasso que ainda não encheu.
+Desenhos pequenos são reconhecidos bem melhor.
+Cifras sem limite por compasso, com a caneta ou pelo botão Cifra, que agora deixa pôr uma atrás da outra.

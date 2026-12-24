@@ -31,6 +31,8 @@ Cada pull request compila, roda os testes locais e repete o roteiro num emulador
 - **Anotar à mão:** desenho livre em azul, preso ao compasso, que o reconhecimento ignora. A borracha tira um traço por vez.
 - **Reconheci errado:** aparece depois de cada escrita, enquanto ela for a última mudança. Toque nos traços que saíram errados e diga o que eram: a leitura é trocada na hora, num só passo de desfazer, e o desenho vai para "Treinar com minha letra".
 - **Compasso:** toque num compasso e em "Compasso N" para clave, armadura, fórmula, repetições, casas, segno, coda, Fine, D.C. e D.S., andamento e inserir ou excluir. Depois de um salto nada se repete e só a última casa toca.
+- **Quantas cifras couberem:** não há limite por compasso. A ordem no papel manda; quando os tempos acabam, o tempo é dividido ao meio. Pelo botão **Cifra**, "Salvar e pôr outra neste compasso" segue para o próximo lugar livre.
+- **Espaço para escrever:** até encher, o compasso guarda pelo menos 5 espaços de pauta e mais 3 por tempo que falta; completo, volta ao natural, e no PDF não sobra vão. Na tela do compasso, "Alargar o compasso" soma um quarto da largura por vez. A figura em cima da barra, ou ligada por barra de ligação a uma de dentro, fica no compasso que ainda não encheu.
 - **Transpor a partitura:** no menu, de uma oitava abaixo a uma acima: notas, armaduras e cifras, menos a percussão.
 - **Tocar:** o botão com a porcentagem abre o andamento, a contagem de um compasso, o som das cifras e a repetição do trecho. Com notas selecionadas, o botão de tocar da barra de baixo toca só do primeiro ao último compasso delas.
 - **Compartilhar:** PDF, MusicXML, MIDI, áudio ou projeto direto para WhatsApp, e-mail e outros apps, ou salvo num arquivo.
@@ -62,6 +64,7 @@ O formato exportado é o mesmo do app de iPad; `tools/recognizer/train.py` aceit
 
 ## O que ainda é provisório
 
+- Letra miúda, com metade do tamanho da pauta: colcheias ligadas saem certas em 86% dos grupos (antes 71%) e notas apertadas em 87% (antes 36%). Acordes ligados pioraram, de 75% para 67%. Abaixo de 0,35 do tamanho não é lida; aproxime com dois dedos.
 - Escrita em tamanhos de 0,8 a 2,3 vezes o da pauta: semibreve, mínima e semínima sozinhas acertam de 93 a 99%; ponto de aumento dado com um toque, de 91 a 99%; ponto desenhado como bolinha grande, de 74 a 93%.
 - Reconhecimento medido com escrita real de 20 pessoas fora do treino: 90,8% dos símbolos em compassos inteiros (a 0.2.0 fazia 91,7% na mesma medida). Pausa de semínima e fusas são os pontos fracos. Dinâmicas, acentos, fermatas e tercinas nunca foram medidos com escrita real.
 - Figuras juntas (colcheias e semicolcheias ligadas, acordes, notas apertadas): 83% dos grupos certos por inteiro, contra 33% na 0.2.0. Os grupos foram montados com cabeças e hastes reais dessas pessoas e barras desenhadas por computador, porque o conjunto não traz grupos prontos. Colcheias soltas muito apertadas e escritas grandes são o ponto fraco (52%).

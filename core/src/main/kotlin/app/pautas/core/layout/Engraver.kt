@@ -128,7 +128,9 @@ class Engraver(private val score: Score, private val only: Int? = null) {
             val filled = cells.maxOf { c -> c.chords.maxOfOrNull { it.tick + it.e.ticks } ?: 0 }
             val ticks = onsets.keys.toIntArray()
             val ext = onsets.values.toTypedArray()
-            if (ticks.isEmpty()) return@map Measured(cells, ticks, FloatArray(0), EMPTY_BAR)
+            val wide = 1 + score.measures[m].wide * .25f
+            val blank = max(EMPTY_BAR, room(cap))
+            if (ticks.isEmpty()) return@map Measured(cells, ticks, FloatArray(0), blank * wide)
             val offs = FloatArray(ticks.size)
             offs[0] = .9f + ext[0][0]
             // uma cifra só empurra a cifra seguinte da mesma pauta, nunca as notas embaixo dela
@@ -139,9 +141,18 @@ class Engraver(private val score: Score, private val only: Int? = null) {
             }
             val end = max(filled, ticks.last())
             var w = offs.last() + max(spring(end - ticks.last()), ext.last()[1] + .7f)
-            if (filled < cap) w += spring(cap - filled)   // espaço livre para continuar escrevendo
-            w = max(w, clear(ticks.size, Int.MAX_VALUE))
-            Measured(cells, ticks, offs, max(w, if (cells.all { it.chords.isEmpty() }) EMPTY_BAR else 6f))
+            clear(ticks.size, Int.MAX_VALUE).let { if (it > 0) w = max(w, it + 3) }        // depois da última cifra cabe o começo de outra
+            // cada pauta começada guarda, até encher, espaço para escrever à mão o que falta
+            var open = cells.all { it.chords.isEmpty() }
+            for (c in cells) { val l = c.chords.maxByOrNull { it.tick + it.e.ticks } ?: continue; val f = l.tick + l.e.ticks
+                if (f >= cap) continue
+                open = true
+                val i = ticks.binarySearch(l.tick); val at = offs[i] + max(spring(f - l.tick), ext[i][1] + .7f); val need = room(cap - f)
+                if (w - at < need) { if (w > at) for (k in offs.indices) if (offs[k] > at) offs[k] = at + (offs[k] - at) * need / (w - at); w = at + need }
+            }
+            w = max(w, if (open) blank else if (cells.any { it.chords.isEmpty() }) EMPTY_BAR else 6f) * wide
+            for (k in 1 until offs.size) offs[k] = offs[0] + (offs[k] - offs[0]) * wide
+            Measured(cells, ticks, offs, w)
         }
     }
 
@@ -219,6 +230,9 @@ class Engraver(private val score: Score, private val only: Int? = null) {
         var prev = -1
         for (i in order) { if (prev >= 0 && abs(c.ys[i] - c.ys[prev]) <= .5f && !c.flip[prev]) c.flip[i] = true; prev = i }
     }
+
+    /** Largura para escrever à mão figuras que somem [ticks]: num só tempo cabem quatro semicolcheias. */
+    private fun room(ticks: Int) = 5 + 3f * ticks / TPQ
 
     private fun spring(ticks: Int) = if (ticks <= 0) 0f else 3.5f * (ticks.toFloat() / TPQ).pow(.6f)
 
