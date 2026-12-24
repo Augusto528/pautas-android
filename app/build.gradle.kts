@@ -12,7 +12,7 @@ android {
         minSdk = 29
         targetSdk = 36
         // -Pversao e -PenderecoAtualizacao existem para o teste de atualização em tools/tablet.sh
-        val version = providers.gradleProperty("versao").getOrElse("0.5.0")
+        val version = providers.gradleProperty("versao").getOrElse("0.5.1")
         versionName = version
         versionCode = version.split('.').fold(0) { a, n -> a * 100 + n.toInt() }
         val updates = providers.gradleProperty("enderecoAtualizacao")

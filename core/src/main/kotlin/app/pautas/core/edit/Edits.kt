@@ -1,6 +1,7 @@
 package app.pautas.core.edit
 
 import app.pautas.core.model.*
+import kotlin.math.max
 
 /** Edição recusada; a mensagem vai para a tela. */
 class EditException(message: String) : Exception(message)
@@ -118,6 +119,75 @@ class Edits(private val newId: () -> Long) {
             })
         })
     }))
+
+    /**
+     * Apaga cada símbolo de [marks] sozinho, sem levar os vizinhos. O que não pode sair (por exemplo, a única clave da pauta)
+     * vira mensagem quando nada mais foi apagado.
+     */
+    fun erase(score: Score, marks: Collection<Mark>): Score {
+        var out = score; var done = false; var refused: EditException? = null
+        fun attempt(f: () -> Score) { try { out = f(); done = true } catch (e: EditException) { refused = refused ?: e } }
+        val heads = marks.filterIsInstance<Mark.Head>().groupBy { it.id }
+        val gone = marks.filterIsInstance<Mark.Whole>().map { it.id } + heads.filter { (id, l) -> find(score, id)?.let { score.event(it).notes.size <= l.size } == true }.keys
+        // fórmula e compassos por último: mudam o endereço do resto
+        val (late, early) = marks.partition { it is Mark.Time || it is Mark.Bar }
+        for (k in early) when {
+            k is Mark.Whole || k is Mark.OfEvent && k.id in gone -> {}
+            k is Mark.Flag -> k.ids.filter { it !in gone }.let { l -> if (l.isNotEmpty()) attempt { l.fold(out) { s, id -> longer(s, id) } } }
+            else -> attempt { erase(out, k) }
+        }
+        if (gone.isNotEmpty()) attempt { delete(out, gone.toSet()) }
+        late.sortedByDescending { if (it is Mark.Bar) it.measure + out.measures.size else (it as Mark.Time).measure }.forEach { k -> attempt { erase(out, k) } }
+        refused?.let { if (!done) throw it }
+        return out
+    }
+
+    /** A figura sem uma das bandeirolas. */
+    private fun longer(s: Score, id: Long): Score { val d = s.event(find(s, id) ?: return s).dur; return if (d.base.flags == 0) s else setDuration(s, id, Base.entries[d.base.ordinal - 1], d.dots) }
+
+    private fun erase(s: Score, k: Mark): Score {
+        fun event(f: (Event) -> Event) = mapEvents(s, setOf((k as Mark.OfEvent).id)) { e, _, _ -> f(e) }
+        return when (k) {
+            is Mark.Head -> event { e -> e.copy(notes = e.notes.filter { it.pitch.diatonic != k.diatonic }) }
+            is Mark.Accidental -> setAlter(s, setOf(k.id), defaultAlter(s, find(s, k.id) ?: return s, k.diatonic), k.diatonic)
+            is Mark.Dot -> s.event(find(s, k.id) ?: return s).dur.let { setDuration(s, k.id, it.base, max(0, it.dots - 1)) }
+            is Mark.Art -> event { it.copy(articulations = it.articulations - k.a) }
+            is Mark.Dyn -> event { it.copy(dynamic = null) }
+            is Mark.Words -> event { it.copy(text = null) }
+            is Mark.Tie -> event { e -> e.copy(notes = e.notes.map { if (it.pitch.diatonic == k.diatonic) it.copy(tie = false) else it }) }
+            is Mark.Group -> toggleTuplet(s, setOf(k.id), 3, 2)
+            is Mark.Line -> s.copy(parts = s.parts.map { p -> p.copy(staves = p.staves.map { st -> if (k.span in st.spans) st.copy(spans = st.spans - k.span) else st }) })
+            is Mark.ClefAt -> {
+                val part = s.parts[k.part]; val st = part.staves[k.staff]; val first = part.inst.clefs.getOrElse(k.staff) { st.clef }
+                when {
+                    k.tick > 0 || k.measure > 0 && st.bars[k.measure].clef != null -> removeClef(s, k.part, k.staff, k.measure, k.tick)
+                    k.measure > 0 -> throw EditException("Esta clave repete a que vem de antes. Apague a do compasso ${1 + (st.bars.take(k.measure).indexOfLast { it.clef != null || it.changes.isNotEmpty() }).coerceAtLeast(0)}")
+                    st.clef != first -> setClef(s, k.part, k.staff, 0, first)
+                    else -> throw EditException("A pauta precisa de uma clave. Toque nela com a caneta para trocá-la")
+                }
+            }
+            is Mark.Key -> when {
+                s.measures[k.measure].key == null -> throw EditException("Esta armadura repete a que vem de antes. Apague a do compasso ${1 + s.measures.take(k.measure).indexOfLast { it.key != null }.coerceAtLeast(0)}")
+                k.measure == 0 -> setKey(s, 0, 0)
+                else -> editMeasure(s, k.measure) { it.copy(key = null) }
+            }
+            is Mark.Time -> when {
+                k.measure > 0 -> editMeasure(setTime(s, k.measure, s.times[k.measure - 1]), k.measure) { it.copy(time = null) }
+                s.times[0].let { it.beats == 4 && it.unit == 4 } -> throw EditException("A partitura precisa de uma fórmula de compasso. Para trocá-la, use o botão Compasso")
+                else -> setTime(s, 0, TimeSig(4, 4))
+            }
+            is Mark.Bar -> s.measures[k.measure].let { m -> when {
+                m.repeatEnd -> editMeasure(s, k.measure) { it.copy(repeatEnd = false) }
+                m.barline != Barline.NORMAL -> editMeasure(s, k.measure) { it.copy(barline = Barline.NORMAL) }
+                // a barra escrita no fim da partitura criou um compasso, ainda vazio
+                k.measure == s.measures.size - 2 && s.measures.last().let { it.time == null && it.key == null } && s.parts.all { p -> p.staves.all { st -> st.bars.last().let { it.isEmpty && it.clef == null && it.changes.isEmpty() } } } ->
+                    deleteMeasures(s, k.measure + 1, k.measure + 1)
+                else -> throw EditException("A barra simples separa os compassos. Para tirar um compasso, use o botão Compasso")
+            } }
+            is Mark.Repeat -> editMeasure(s, k.measure) { it.copy(repeatStart = false) }
+            is Mark.Whole, is Mark.Flag -> s
+        }
+    }
 
     private fun cleanSpans(score: Score): Score {
         val live = score.locate().filter { !it.second.isRest }.map { it.second.id }.toHashSet()

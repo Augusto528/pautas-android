@@ -14,7 +14,7 @@ import kotlin.math.pow
  * 4. empilha pautas e sistemas conforme a altura realmente ocupada.
  */
 class Engraver(private val score: Score, private val only: Int? = null) {
-    private class Acc(val alter: Int, val y: Float, val x: Float)
+    private class Acc(val alter: Int, val y: Float, val x: Float, val diatonic: Int)
     private class Chord(
         val e: Event, val loc: Loc, val tick: Int, val ys: FloatArray, var up: Boolean, val flip: BooleanArray, val accs: List<Acc>,
     ) {
@@ -164,7 +164,7 @@ class Engraver(private val score: Score, private val only: Int? = null) {
             val accs = need.map { i ->
                 var c = cols.indexOfFirst { ys[i] - it >= 2.9f }
                 if (c < 0) { cols += ys[i]; c = cols.lastIndex } else cols[c] = ys[i]
-                Acc(ps[i].alter, ys[i], base - .25f - Smufl.accidentalWidth(ps[i].alter) - c * 1.15f)
+                Acc(ps[i].alter, ys[i], base - .25f - Smufl.accidentalWidth(ps[i].alter) - c * 1.15f, ps[i].diatonic)
             }
             Chord(e, Loc(s.part, s.staff, m, r.v, r.i), r.t, ys, up, flip, accs).also { chordById[e.id] = it }
         }
@@ -218,6 +218,9 @@ class Engraver(private val score: Score, private val only: Int? = null) {
         if (score.measures[m].repeatStart) w += 1.2f
         return w
     }
+
+    /** Marca o que [f] desenha como parte do símbolo [k]. */
+    private inline fun MutableList<Prim>.tag(k: Mark, f: () -> Unit) { val n = size; f(); for (i in n until size) if (this[i].mark == null) this[i].mark = k }
 
     // ---------------------------------------------------------------- sistema
 
@@ -284,13 +287,13 @@ class Engraver(private val score: Score, private val only: Int? = null) {
             for (m in ms) {
                 val info = score.measures[m.index]
                 val x = m.x1
-                if (info.repeatEnd || info.barline == Barline.FINAL) {
+                out.tag(Mark.Bar(m.index)) { if (info.repeatEnd || info.barline == Barline.FINAL) {
                     out += Line(x - .25f, t, x - .25f, b, .5f); out += Line(x - .85f, t, x - .85f, b, .16f)
                 } else {
                     out += Line(x - .08f, t, x - .08f, b, .16f)
                     if (info.barline == Barline.DOUBLE) out += Line(x - .55f, t, x - .55f, b, .16f)
-                }
-                if (info.repeatStart) {
+                } }
+                if (info.repeatStart) out.tag(Mark.Repeat(m.index)) {
                     out += Line(m.contentX - 1.1f, t, m.contentX - 1.1f, b, .5f); out += Line(m.contentX - .55f, t, m.contentX - .55f, b, .16f)
                 }
                 for (i in g) for (d in listOf(1.5f, 2.5f)) {
@@ -317,7 +320,7 @@ class Engraver(private val score: Score, private val only: Int? = null) {
         val s = staves[si]
         val out = mutableListOf<Prim>()
         fun clef(c: Clef, m: Int, tick: Int, x: Float, scale: Float) {
-            out += Glyph(Smufl.clef(c), x, if (c.sign == Sign.PERCUSSION) 2f else 5f - c.line, 0, scale)
+            out.tag(Mark.ClefAt(s.part, s.staff, m, tick)) { out += Glyph(Smufl.clef(c), x, if (c.sign == Sign.PERCUSSION) 2f else 5f - c.line, 0, scale) }
             placed(ClefPos(s.part, s.staff, m, tick, c, 0, x, 0f, scale))
         }
         for (l in 0..4) out += Line(ms[0].x0, l.toFloat(), ms.last().x1, l.toFloat(), .13f)
@@ -328,14 +331,14 @@ class Engraver(private val score: Score, private val only: Int? = null) {
             var x = mp.x0 + .6f
             if (firstInSys) {
                 clef(s.s.clefs[m], m, 0, x, 1f); x += 3.1f
-                x = keySig(out, s.s.clefs[m], key, x) + if (staves.any { score.writtenKey(it.p, m) != 0 }) .3f else 0f
+                out.tag(Mark.Key(m)) { x = keySig(out, s.s.clefs[m], key, x) }; x += if (staves.any { score.writtenKey(it.p, m) != 0 }) .3f else 0f
             } else {
                 if (staves.any { it.s.bars[m].clef != null }) { s.s.bars[m].clef?.let { clef(it, m, 0, x, .8f) }; x += 2.8f }
-                if (staves.any { keyChange(it, m) }) x = keySig(out, s.s.clefs[m], key, x, if (key == 0) score.writtenKey(s.p, m - 1) else 0) + .3f
+                if (staves.any { keyChange(it, m) }) out.tag(Mark.Key(m)) { x = keySig(out, s.s.clefs[m], key, x, if (key == 0) score.writtenKey(s.p, m - 1) else 0) + .3f }
             }
             if (showsTime(m)) {
                 // alinhado à direita do prefixo para que todas as pautas coincidam
-                timeSig(out, score.times[m], mp.contentX - 2.2f - if (score.measures[m].repeatStart) 1.2f else 0f)
+                out.tag(Mark.Time(m)) { timeSig(out, score.times[m], mp.contentX - 2.2f - if (score.measures[m].repeatStart) 1.2f else 0f) }
             }
             if (si == 0) tempo(out, score.measures[m], mp)
             for (c in s.s.bars[m].changes) clef(c.clef, m, c.tick, mp.xs[mp.ticks.binarySearch(c.tick)] - leftAt(all[m].cells[si], c.tick) - CLEF + .3f, .8f)
@@ -388,8 +391,8 @@ class Engraver(private val score: Score, private val only: Int? = null) {
             val e = c.e
             if (e.isRest) {
                 val y = (if (e.dur.base == Base.WHOLE) 1f else 2f) + if (!multi) 0f else if (c.loc.voice == 0) -2f else 2f
-                out += Glyph(Smufl.rest(e.dur.base.ordinal), c.x, y, e.id)
-                for (d in 0 until e.dur.dots) out += Glyph(Smufl.DOT, c.x + 1.4f + d * .6f, y - .5f, e.id)
+                out.tag(Mark.Whole(e.id)) { out += Glyph(Smufl.rest(e.dur.base.ordinal), c.x, y, e.id) }
+                out.tag(Mark.Dot(e.id)) { for (d in 0 until e.dur.dots) out += Glyph(Smufl.DOT, c.x + 1.4f + d * .6f, y - .5f, e.id) }
                 c.top = y - 1.5f; c.bottom = y + 1.5f; c.tip = y
                 continue
             }
@@ -403,14 +406,14 @@ class Engraver(private val score: Score, private val only: Int? = null) {
             for (i in c.ys.indices) {
                 val y = c.ys[i]
                 val cross = s.p.inst.drums && Instrument.drumCross(e.notes[e.notes.size - 1 - i].pitch)
-                out += Glyph(when { cross -> Smufl.HEAD_X; e.dur.base == Base.WHOLE -> Smufl.HEAD_WHOLE; e.dur.base == Base.HALF -> Smufl.HEAD_HALF; else -> Smufl.HEAD_BLACK },
-                    headX(c, i), y, e.id)
+                out.tag(Mark.Head(e.id, e.notes[e.notes.size - 1 - i].pitch.diatonic)) { out += Glyph(when { cross -> Smufl.HEAD_X; e.dur.base == Base.WHOLE -> Smufl.HEAD_WHOLE; e.dur.base == Base.HALF -> Smufl.HEAD_HALF; else -> Smufl.HEAD_BLACK },
+                    headX(c, i), y, e.id) }
                 var dy = if ((y * 2).toInt() % 2 == 0) y - .5f else y
                 if (dy in dotYs) dy += 1f
-                if (dotYs.add(dy)) for (d in 0 until e.dur.dots)
-                    out += Glyph(Smufl.DOT, c.x + HEAD + .35f + (if (c.up && c.flip.any { it }) HEAD else 0f) + d * .6f, dy, e.id)
+                if (dotYs.add(dy)) out.tag(Mark.Dot(e.id)) { for (d in 0 until e.dur.dots)
+                    out += Glyph(Smufl.DOT, c.x + HEAD + .35f + (if (c.up && c.flip.any { it }) HEAD else 0f) + d * .6f, dy, e.id) }
             }
-            for (a in c.accs) out += Glyph(Smufl.accidental(a.alter), c.x + a.x, a.y, e.id)
+            for (a in c.accs) out.tag(Mark.Accidental(e.id, a.diatonic)) { out += Glyph(Smufl.accidental(a.alter), c.x + a.x, a.y, e.id) }
             c.top = hi - .5f; c.bottom = lo + .5f
             if (c.hasStem) {
                 val extra = max(0, e.dur.base.flags - 2) * .75f
@@ -419,12 +422,12 @@ class Engraver(private val score: Score, private val only: Int? = null) {
         }
         for (g in cell.groups) beam(out, g)
         for (c in cell.chords) if (c.hasStem) {
-            out += Line(c.stemX, if (c.up) c.ys.last() - .17f else c.ys.first() + .17f, c.stemX, c.tip, .12f, c.e.id)
-            if (c.flags > 0 && !c.beamed) out += Glyph(0xE240 + (c.flags - 1) * 2 + if (c.up) 0 else 1, c.stemX - .06f, c.tip, c.e.id)
+            out.tag(Mark.Whole(c.e.id)) { out += Line(c.stemX, if (c.up) c.ys.last() - .17f else c.ys.first() + .17f, c.stemX, c.tip, .12f, c.e.id) }
+            if (c.flags > 0 && !c.beamed) out.tag(Mark.Flag(listOf(c.e.id))) { out += Glyph(0xE240 + (c.flags - 1) * 2 + if (c.up) 0 else 1, c.stemX - .06f, c.tip, c.e.id) }
             if (c.up) c.top = c.tip else c.bottom = c.tip
         }
         for (c in cell.chords) marks(out, c, multi)
-        cell.chords.filter { it.e.dur.tuplet != null }.groupBy { it.e.dur.tuplet!!.id }.values.forEach { tuplet(out, it) }
+        cell.chords.filter { it.e.dur.tuplet != null }.groupBy { it.e.dur.tuplet!!.id }.values.forEach { g -> out.tag(Mark.Group(g[0].e.id)) { tuplet(out, g) } }
     }
 
     private fun beam(out: MutableList<Prim>, g: List<Chord>) {
@@ -444,9 +447,9 @@ class Engraver(private val score: Score, private val only: Int? = null) {
                 if (g[i].flags <= lv) { i++; continue }
                 var j = i
                 while (j + 1 < g.size && g[j + 1].flags > lv) j++
-                if (j > i) seg(g[i].stemX, g[j].stemX, lv)
+                out.tag(Mark.Flag(g.subList(i, j + 1).map { it.e.id })) { if (j > i) seg(g[i].stemX, g[j].stemX, lv)
                 else if (i > 0) seg(g[i].stemX - 1.1f, g[i].stemX, lv)   // toco
-                else seg(g[i].stemX, g[i].stemX + 1.1f, lv)
+                else seg(g[i].stemX, g[i].stemX + 1.1f, lv) }
                 i = j + 1
             }
         }
@@ -455,7 +458,7 @@ class Engraver(private val score: Score, private val only: Int? = null) {
     private fun marks(out: MutableList<Prim>, c: Chord, multi: Boolean) {
         val e = c.e
         val cx = c.x + HEAD / 2
-        for (a in Articulation.entries) if (a in e.articulations) {
+        for (a in Articulation.entries) if (a in e.articulations) out.tag(Mark.Art(e.id, a)) {
             val forceUp = a == Articulation.FERMATA || a == Articulation.TRILL || a == Articulation.MARCATO
             val above = forceUp || (if (multi) c.up else !c.up)
             val inside = a == Articulation.STACCATO || a == Articulation.TENUTO
@@ -475,15 +478,15 @@ class Engraver(private val score: Score, private val only: Int? = null) {
                 out += Glyph(cp, cx - half, y, e.id); c.bottom = y + h
             }
         }
-        e.dynamic?.let { d ->
+        e.dynamic?.let { d -> out.tag(Mark.Dyn(e.id)) {
             val cp = when (d) {
                 Dynamic.PPP -> 0xE52A; Dynamic.PP -> 0xE52B; Dynamic.P -> 0xE520; Dynamic.MP -> 0xE52C; Dynamic.MF -> 0xE52D; Dynamic.F -> 0xE522
                 Dynamic.FF -> 0xE52F; Dynamic.FFF -> 0xE530; Dynamic.SF -> 0xE536; Dynamic.SFZ -> 0xE539; Dynamic.FP -> 0xE534
             }
             val y = max(6.2f, c.bottom + 1.5f)
             out += Glyph(cp, cx - .4f * d.name.length - .3f, y, e.id); c.bottom = y + .5f
-        }
-        e.text?.let { t -> val y = min(-1.5f, c.top - .8f); out += Text(t, c.x, y, 1.7f, italic = true, ref = e.id); c.top = y - 1.5f }
+        } }
+        e.text?.let { t -> val y = min(-1.5f, c.top - .8f); out.tag(Mark.Words(e.id)) { out += Text(t, c.x, y, 1.7f, italic = true, ref = e.id) }; c.top = y - 1.5f }
     }
 
     private fun tuplet(out: MutableList<Prim>, g: List<Chord>) {
@@ -525,7 +528,7 @@ class Engraver(private val score: Score, private val only: Int? = null) {
                     val x1 = if (aIn) headX(a, k) + HEAD * .8f else left
                     val x2 = if (bIn) b!!.x + HEAD * .2f else if (aIn && !target) x1 + 2f else right
                     // y relativo à pauta: a clave pode mudar entre as notas, usa a de destino quando só ela é visível
-                    out += Curve(x1, y + o, x2, y + o, (if (below) 1f else -1f) * (.5f + min(1.2f, (x2 - x1) * .06f)))
+                    out.tag(Mark.Tie(seq[i].id, n.pitch.diatonic)) { out += Curve(x1, y + o, x2, y + o, (if (below) 1f else -1f) * (.5f + min(1.2f, (x2 - x1) * .06f))) }
                 }
             }
         }
@@ -549,14 +552,14 @@ class Engraver(private val score: Score, private val only: Int? = null) {
                     if (c === a || c === b) continue
                     h = max(h, sgn * (edge(c) - (y1 + (y2 - y1) * t)) / (3 * t * (1 - t)))
                 }
-                out += Curve(x1, y1, x2, y2, sgn * min(h, 8f))
+                out.tag(Mark.Line(sp)) { out += Curve(x1, y1, x2, y2, sgn * min(h, 8f)) }
             } else {
                 val y = max(5.8f, inner.maxOf { if (it.e.dynamic == null) it.bottom + 1.2f else 5.8f })
                 val x1 = if (aIn) a.x + (if (a.e.dynamic != null) 1.2f + .5f * a.e.dynamic.name.length else 0f) else left
                 val x2 = if (bIn) b.x + (if (b.e.dynamic != null) -.6f - .4f * b.e.dynamic.name.length else HEAD) else right
                 if (x2 - x1 < 1f) continue
                 val (o1, o2) = if (sp.type == SpanType.CRESCENDO) 0f to .65f else .65f to 0f
-                out += Line(x1, y - o1, x2, y - o2, .14f); out += Line(x1, y + o1, x2, y + o2, .14f)
+                out.tag(Mark.Line(sp)) { out += Line(x1, y - o1, x2, y - o2, .14f); out += Line(x1, y + o1, x2, y + o2, .14f) }
             }
         }
     }

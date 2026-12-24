@@ -2,10 +2,16 @@ package app.pautas.core.layout
 
 import app.pautas.core.model.Clef
 import app.pautas.core.model.Loc
+import app.pautas.core.model.Mark
 import app.pautas.core.model.Sign
+import kotlin.math.hypot
+import kotlin.math.max
+import kotlin.math.min
 
 /** Primitivas de desenho em espaços de pauta, y para baixo. [ref] = id do evento (0 = nenhum). */
 sealed class Prim(val ref: Long) {
+    /** O que a borracha apaga ao tocar aqui; nulo = nada. */
+    var mark: Mark? = null
     abstract fun shift(dy: Float)
     abstract val top: Float
     abstract val bottom: Float
@@ -81,6 +87,16 @@ class Layout(val pages: List<Page>, val systems: List<SystemPos>, val events: Ma
 
     fun systemOf(measure: Int) = systems.firstOrNull { measure <= it.measures.last().index }
 
+    /** Símbolo apagável mais próximo do ponto, a no máximo [reach]. */
+    fun markAt(page: Int, x: Float, y: Float, reach: Float): Mark? = pages.getOrNull(page)?.prims.orEmpty().filter { it.mark != null }
+        .map { it to away(it, x, y) }.filter { it.second <= reach }.minWithOrNull(compareBy({ it.second }, { (p, _) -> box(p).let { (it[2] - it[0]) * (it[3] - it[1]) } }))?.first?.mark
+
+    /** Símbolos cujo centro está no retângulo; das barras de compasso basta um trecho. */
+    fun marksIn(page: Int, x0: Float, y0: Float, x1: Float, y1: Float): Set<Mark> = pages.getOrNull(page)?.prims.orEmpty().filter { p ->
+        val b = box(p); val m = p.mark
+        m != null && (b[0] + b[2]) / 2 in x0..x1 && if (m is Mark.Bar || m is Mark.Repeat) min(b[3], y1) - max(b[1], y0) > 1.5f else (b[1] + b[3]) / 2 in y0..y1
+    }.mapNotNull { it.mark }.toSet()
+
     /** Pauta mais próxima do ponto. */
     fun staffAt(page: Int, y: Float): Pair<SystemPos, StaffPos>? = systems.filter { it.page == page }
         .flatMap { s -> s.staves.map { s to it } }.minByOrNull { (_, st) -> kotlin.math.abs(y - (st.y + 2)) }
@@ -116,3 +132,40 @@ object Smufl {
         else -> if (cp in 0xE4A0..0xE4C1) .1f else 1f
     }
 }
+
+/** Retângulo ocupado: esquerda, topo, direita, base. */
+internal fun box(p: Prim): FloatArray = when (p) {
+    is Glyph -> (BOXES[p.cp] ?: floatArrayOf(0f, -1f, 1f, 1f)).let { b -> floatArrayOf(p.x + b[0] * p.scale, p.y + b[1] * p.scale, p.x + b[2] * p.scale, p.y + b[3] * p.scale) }
+    is Line -> floatArrayOf(min(p.x1, p.x2), p.top, max(p.x1, p.x2), p.bottom)
+    is Beam -> floatArrayOf(p.x1, p.top, p.x2, p.bottom)
+    is Curve -> floatArrayOf(p.x1, p.top, p.x2, p.bottom)
+    is Text -> floatArrayOf(p.x, p.top, p.x + p.s.length * p.size * .5f, p.bottom)
+}
+
+private fun away(p: Prim, x: Float, y: Float): Float {
+    fun toLine(x1: Float, y1: Float, x2: Float, y2: Float): Float {
+        val dx = x2 - x1; val dy = y2 - y1; val n = dx * dx + dy * dy
+        val t = if (n == 0f) 0f else (((x - x1) * dx + (y - y1) * dy) / n).coerceIn(0f, 1f)
+        return hypot(x - x1 - t * dx, y - y1 - t * dy)
+    }
+    return when (p) {
+        is Line -> toLine(p.x1, p.y1, p.x2, p.y2)
+        is Beam -> toLine(p.x1, p.y1 + p.h / 2, p.x2, p.y2 + p.h / 2)
+        is Curve -> (0 until 12).minOf { i ->
+            fun at(k: Int): Pair<Float, Float> { val t = k / 12f; return p.x1 + (p.x2 - p.x1) * t to p.y1 + (p.y2 - p.y1) * t + p.bow * 3 * t * (1 - t) }
+            val a = at(i); val b = at(i + 1); toLine(a.first, a.second, b.first, b.second)
+        }
+        else -> box(p).let { hypot(max(0f, max(it[0] - x, x - it[2])), max(0f, max(it[1] - y, y - it[3]))) }
+    }
+}
+
+/** Contornos dos glifos do Bravura que a borracha alcança, em décimos de espaço. */
+private val BOXES = ("""
+    E050:0,-44,27,26 E052:0,-44,27,35 E053:0,-53,27,26 E062:0,-10,27,25 E064:0,-10,27,30 E065:0,-20,27,25 E05C:0,-20,28,20 E05D:0,-20,28,30 E069:0,-10,15,10 E08A:0,-10,17,10 E08B:0,-14,17,14 E080:1,-10,18,10
+    E081:1,-10,13,10 E082:1,-10,17,10 E083:1,-10,16,10 E084:1,-10,18,10 E085:1,-10,15,10 E086:1,-10,17,10 E087:1,-10,17,10 E088:1,-10,17,10 E089:1,-10,17,10 E0A2:0,-5,17,5 E0A3:0,-5,12,5 E0A4:0,-5,12,5
+    E0A9:0,-5,12,5 E1E7:0,-2,4,2 E240:0,0,11,32 E241:0,-32,12,1 E242:0,0,11,33 E243:0,-32,12,0 E244:0,-6,10,32 E245:0,-32,11,7 E246:0,-14,10,32 E247:0,-32,11,15 E260:0,-18,9,7 E261:0,-14,7,13
+    E262:0,-14,10,14 E263:0,-5,10,5 E264:0,-17,16,7 E4A0:0,-10,14,0 E4A1:0,0,14,10 E4A2:0,-3,3,0 E4A3:0,0,3,3 E4A4:0,-2,14,0 E4A5:0,0,14,2 E4A6:0,-12,4,0 E4A7:0,0,4,12 E4AC:0,-10,9,0
+    E4AD:0,0,9,10 E4C0:0,-13,24,0 E4C1:0,0,24,13 E566:0,-16,21,0 E4E3:0,0,11,5 E4E4:0,-6,11,0 E4E5:0,-15,11,15 E4E6:0,-7,10,10 E4E7:0,-7,13,20 E4E8:0,-17,15,20 E4E9:0,-17,17,30 E520:-4,-11,15,6
+    E522:-6,-18,15,6 E52A:-4,-11,43,6 E52B:-3,-11,29,6 E52C:-1,-11,33,6 E52D:-1,-17,33,7 E52F:-5,-18,24,6 E530:-6,-18,33,6 E534:-6,-18,25,6 E536:0,-18,24,6 E539:0,-18,29,6 E880:0,-15,13,0 E881:0,-15,10,0
+    E882:0,-15,13,0 E883:0,-15,12,0 E884:0,-15,13,0 E885:0,-15,13,0 E886:0,-15,13,0 E887:1,-15,13,0 E888:0,-15,13,0 E889:0,-15,13,0
+""").trim().split(Regex("\\s+")).associate { e -> val (cp, b) = e.split(":"); cp.toInt(16) to b.split(",").map { it.toInt() / 10f }.toFloatArray() }

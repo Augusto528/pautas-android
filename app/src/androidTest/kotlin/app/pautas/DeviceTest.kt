@@ -122,6 +122,12 @@ class DeviceTest {
         rule.waitUntil(5000) { library.load(id).parts[0].staves[0].clef == Clef.ALTO }
         (c.x + 1.2f to y + 2).let { pen(view, listOf(it, it)) }     // com a caneta também
         opened(); rule.onNodeWithText("Fechar").performClick()
+        // a borracha tira a clave escrita e deixa as notas
+        rule.onNodeWithContentDescription("Borracha").performClick(); rule.waitForIdle(); SystemClock.sleep(500)
+        (c.x + 1.2f to y + 2).let { pen(view, listOf(it, it)) }
+        rule.waitUntil(5000) { library.load(id).parts[0].staves[0].clef == Clef.TREBLE }
+        assertEquals(3, voice().size); shot("9-borracha")
+        rule.onNodeWithContentDescription("Desfazer").performClick()
         rule.onNodeWithContentDescription("Desfazer").performClick()
         rule.onNodeWithContentDescription("Desfazer").performClick()
         rule.waitUntil(5000) { voice().isEmpty() }

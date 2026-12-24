@@ -48,8 +48,11 @@ class InkInterpreter(private val edits: Edits, private val newId: () -> Long, pr
         fun top(y: Float) = layout.staffAt(page, y)!!.second.y
         val onPage = layout.events.values.filter { it.page == page }
 
-        // Rabiscar por cima de notas apaga.
-        if (strokes.size == 1) scratch(strokes[0], onPage)?.let { ids -> return InkResult(edits.delete(score, ids), emptyList(), null, emptySet(), listOf("Scratch")) }
+        // Rabiscar por cima de um símbolo apaga.
+        if (strokes.size == 1) scratch(strokes[0], onPage, layout, page)?.let { marks ->
+            try { return InkResult(edits.erase(score, marks), emptyList(), null, emptySet(), listOf("Scratch")) }
+            catch (e: EditException) { if (marks.any { it !is Mark.Bar }) return InkResult(score, emptyList(), e.message, emptySet(), listOf("Scratch")) }
+        }
 
         val anchors = onPage.filter { it.stemX != null && score.event(it.loc).dur.base.ordinal >= Base.QUARTER.ordinal }
             .map { StemAnchor(it.id, it.stemX!!, it.tipY, if (it.up) it.bottom else it.top) }
@@ -257,6 +260,13 @@ class InkInterpreter(private val edits: Edits, private val newId: () -> Long, pr
                 else (-7..7).sortedBy { abs(it) }.firstOrNull { part.inst.writtenKey(it) == if (row[0].kind == "Flat") -row.size else row.size }?.takeIf { row.size >= 2 && right * 2 >= row.size }
             if (key == null || part.inst.drums) rejected += row else out = edits.setKey(out, m, key)
         }
+        // duas linhas juntas são barra dupla (no último compasso, a final); três ou mais, com a grossa cheia de traços, são a final
+        for (l in later.filter { it.kind == "Barline" }.sortedBy { it.cx }.fold(mutableListOf<MutableList<Found>>()) { l, f -> val p = l.lastOrNull()?.last()
+            if (p != null && f.cx - p.cx < 1.5f * max(1f, hand) && min(f.y1, p.y1) > max(f.y0, p.y0)) l.last() += f else l += mutableListOf(f); l }.filter { it.size > 1 }) {
+            later -= l.toSet()
+            val (_, _, mp) = measureAt(l[0].cx, l[0].cy); val m = if (mp.index > 0 && l[0].cx - mp.x0 < 1.5f) mp.index - 1 else mp.index
+            out = edits.editMeasure(out, m) { it.copy(barline = if (l.size > 2 || m == out.measures.size - 1) Barline.FINAL else Barline.DOUBLE) }
+        }
         for (f in later) attempt(f) {
             val (_, sp, mp) = measureAt(f.cx, f.cy)
             when (f.kind) {
@@ -299,7 +309,7 @@ class InkInterpreter(private val edits: Edits, private val newId: () -> Long, pr
                     if (mp.index == out.measures.size - 1) out = edits.addMeasures(out, out.measures.size)
                     else if (min(abs(f.cx - mp.x1), abs(f.cx - mp.x0)) < 1.5f) {
                         val m = if (abs(f.cx - mp.x1) < 1.5f) mp.index else mp.index - 1
-                        if (m >= 0) out = edits.editMeasure(out, m) { it.copy(barline = if (it.barline == Barline.DOUBLE) Barline.NORMAL else Barline.DOUBLE) }
+                        if (m >= 0) out = edits.editMeasure(out, m) { it.copy(barline = if (it.barline == Barline.NORMAL) Barline.DOUBLE else Barline.FINAL) }
                     } else throw EditException("Já existe uma barra no fim deste compasso")
                 }
                 else -> {
@@ -331,7 +341,7 @@ class InkInterpreter(private val edits: Edits, private val newId: () -> Long, pr
         return (stem / 3.5f).let { if (head == null) it else it.coerceIn(.8f * head, 1.25f * head) }.coerceIn(.7f, 2.5f)
     }
 
-    private fun scratch(s: Stroke, evs: List<EventPos>): Set<Long>? {
+    private fun scratch(s: Stroke, evs: List<EventPos>, layout: Layout, page: Int): Set<Mark>? {
         if (s.w < 2.2f || s.length < s.w * 4) return null
         var turns = 0; var dir = 0; var ext = s.xs[0]
         for (x in s.xs) {
@@ -341,8 +351,11 @@ class InkInterpreter(private val edits: Edits, private val newId: () -> Long, pr
         if (turns < 5) return null
         // a clave de sol também dá muitas voltas; tomada por rabisco, apagaria as notas vizinhas
         if (net.classify(listOf(s.scale(1 / knownHand)))[SymbolNet.CLASSES.indexOf("G-Clef")] > .5f) return null
-        return evs.filter { e -> if (e.heads.isEmpty()) e.x + .6f in s.x0 + .3f..s.x1 - .3f && (e.top + e.bottom) / 2 in s.y0 - .5f..s.y1 + .5f
-            else e.heads.any { it.x + .6f in s.x0 + .3f..s.x1 - .3f && it.y in s.y0 - .5f..s.y1 + .5f } }.map { it.id }.toSet().ifEmpty { null }
+        val notes = evs.flatMap { e -> if (e.heads.isEmpty()) listOfNotNull(Mark.Whole(e.id).takeIf { e.x + .6f in s.x0 + .3f..s.x1 - .3f && (e.top + e.bottom) / 2 in s.y0 - .5f..s.y1 + .5f })
+            else e.heads.filter { it.x + .6f in s.x0 + .3f..s.x1 - .3f && it.y in s.y0 - .5f..s.y1 + .5f }.map { Mark.Head(e.id, it.diatonic) } }
+        // haste e barra de ligação caem no rabisco de quem apaga só a cabeça; a barra de compasso, no de quem apaga a última nota
+        val rest = layout.marksIn(page, s.x0, s.y0, s.x1, s.y1).filter { it !is Mark.Whole && it !is Mark.Head && (notes.isEmpty() || it !is Mark.Flag && it !is Mark.Bar) }
+        return (notes + rest).toSet().ifEmpty { null }
     }
 
     /** Cabeça e haste escritas longe demais uma da outra para o agrupamento: junta a haste solta à cabeça na sua ponta. */
