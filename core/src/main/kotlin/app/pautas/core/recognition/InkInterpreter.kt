@@ -14,7 +14,8 @@ import kotlin.math.min
 import kotlin.math.roundToInt
 
 /** [rejected]: índices dos traços não aproveitados. [message]: motivo, quando houver. */
-class InkResult(val score: Score, val rejected: List<Int>, val message: String?, val added: Set<Long>, val labels: List<String>, val hand: Float? = null, val written: Map<Long, Written> = emptyMap())
+class InkResult(val score: Score, val rejected: List<Int>, val message: String?, val added: Set<Long>, val labels: List<String>, val hand: Float? = null, val written: Map<Long, Written> = emptyMap(),
+                /** Cifras lidas e o retângulo da tinta delas. */ val chords: Map<Mark.Chord, FloatArray> = emptyMap())
 
 /** Onde a caneta pôs uma nota. */
 class Written(val page: Int, val x: Float, val y: Float)
@@ -22,6 +23,7 @@ class Written(val page: Int, val x: Float, val y: Float)
 /** Converte tinta em edições da partitura usando o contexto musical (pauta, compasso, notas vizinhas). */
 class InkInterpreter(private val edits: Edits, private val newId: () -> Long, private val net: SymbolNet = SymbolNet.default, hand: Float = 1f) {
     private val segmenter = Segmenter(net)
+    private val reader = ChordReader()
 
     /** Tamanho da letra de quem escreve; 1 = haste de 3,5 espaços. Ajusta as distâncias aceitas. */
     @Volatile private var knownHand = hand
@@ -29,8 +31,11 @@ class InkInterpreter(private val edits: Edits, private val newId: () -> Long, pr
     /** Onde a caneta pôs as últimas notas: o espaçamento as move, mas o ponto e a haste ainda vêm no lugar escrito. */
     @Volatile private var last = emptyMap<Long, Written>()
 
+    /** O mesmo para as cifras: o sufixo costuma vir depois de uma pausa. */
+    @Volatile private var lastChords = emptyMap<Mark.Chord, FloatArray>()
+
     /** Avisa que [r] entrou na partitura; um resultado abandonado, porque a caneta voltou a escrever, não conta. */
-    fun accept(r: InkResult) { r.hand?.let { knownHand = it }; if (r.written.isNotEmpty()) last = r.written }
+    fun accept(r: InkResult) { r.hand?.let { knownHand = it }; if (r.written.isNotEmpty()) last = r.written; if (r.chords.isNotEmpty()) lastChords = r.chords }
 
     /** Nota ou pausa nova, ainda fora da partitura. */
     private class New(val f: Found, val base: Base, val x: Float, val headY: Float?, val up: Boolean, val stemX: Float) {
@@ -45,6 +50,66 @@ class InkInterpreter(private val edits: Edits, private val newId: () -> Long, pr
 
     fun apply(score: Score, layout: Layout, page: Int, strokes: List<Stroke>, voice: Int = 0): InkResult {
         if (strokes.isEmpty() || layout.systems.none { it.page == page }) return InkResult(score, strokes.indices.toList(), null, emptySet(), emptyList())
+        if (strokes.size == 1 && scratch(strokes[0], layout.events.values.filter { it.page == page }, layout, page) != null) return music(score, layout, page, strokes, voice)
+        val (out, chords, used) = chords(score, layout, page, strokes)
+        if (chords.isEmpty()) return music(score, layout, page, strokes, voice)
+        val rest = strokes.indices.filter { it !in used }
+        if (rest.isEmpty()) return InkResult(out, emptyList(), null, emptySet(), chords.map { "Cifra" }, chords = chords)
+        val r = music(out, layout, page, rest.map { strokes[it] }, voice)
+        return InkResult(r.score, r.rejected.map { rest[it] }, r.message, r.added, r.labels + chords.map { "Cifra" }, r.hand, r.written, chords)
+    }
+
+    /** Cifras escritas acima da pauta. O que não se lê como cifra segue para o reconhecimento das notas. */
+    private fun chords(score: Score, layout: Layout, page: Int, strokes: List<Stroke>): Triple<Score, Map<Mark.Chord, FloatArray>, Set<Int>> {
+        var out = score; val done = LinkedHashMap<Mark.Chord, FloatArray>(); val used = mutableSetOf<Int>()
+        fun box(g: List<Int>) = floatArrayOf(g.minOf { strokes[it].x0 }, g.minOf { strokes[it].y0 }, g.maxOf { strokes[it].x1 }, g.maxOf { strokes[it].y1 })
+        // entre duas pautas, a cifra é da de baixo; só o grupo inteiro diz se está mais perto dela
+        val lines = layout.systems.filter { it.page == page }.flatMap { s -> s.staves.map { s to it } }.sortedBy { it.second.y }
+        fun under(s: Stroke) = lines.indexOfFirst { it.second.y > (s.y0 + s.y1) / 2 + .2f }.takeIf { it >= 0 && s.y1 < lines[it].second.y + .5f && (it == 0 || s.y0 > lines[it - 1].second.y + 3) }
+        for ((at, l) in strokes.indices.groupBy { under(strokes[it]) }) {
+            if (at == null) continue
+            val floor = if (at == 0) -1e9f else lines[at - 1].second.y + 4
+            val (sys, sp) = lines[at]; val tall = l.maxOf { strokes[it].h }
+            /** Separa onde o vão entre traços passa de [gap]. */
+            fun split(l: List<Int>, gap: Float): List<List<Int>> { var x = -1e9f; val r = mutableListOf<MutableList<Int>>()
+                for (i in l.sortedBy { strokes[it].x0 }) { if (strokes[i].x0 - x > gap) r += mutableListOf(i) else r.last() += i; x = max(x, strokes[i].x1) }; return r }
+            fun root(g: List<Int>): List<Pair<List<Int>, ChordReader.Read>>? {
+                val b = box(g)
+                if (b[3] - b[1] !in 1f..9f || (b[1] + b[3]) / 2 > sp.y - 1 || sp.y - b[3] > max(2.2f, b[1] - floor + 1)) return null
+                // perto de uma cabeça de nota é acidente, articulação ou parte dela
+                if (layout.events.values.any { e -> e.page == page && e.loc.part == sp.part && e.loc.staff == sp.staff && e.x > b[0] - 1.5f && e.x < b[2] + .5f && e.heads.any { it.y < b[3] } }) return null
+                reader.read(g.map { strokes[it] })?.takeIf { it.p > SURE && it.size in 1f..7f }?.let { return listOf(g to it) }
+                val parts = split(g, .3f * tall)
+                return if (parts.size > 1 && parts.size < 6) parts.map { p -> reader.read(p.map { strokes[it] })?.takeIf { it.p > SURE }?.let { p to it } ?: return null } else null
+            }
+            for (g in split(l, max(1f, .6f * tall))) {
+                val b = box(g)
+                val old = (lastChords.entries + done.entries).filter { (k, _) -> k.part == sp.part && k.staff == sp.staff && k.measure < out.measures.size }.map { it.key to it.value } +
+                    sys.measures.flatMap { m -> out.bar(sp.part, sp.staff, m.index).chords.mapNotNull { c -> Mark.Chord(sp.part, sp.staff, m.index, c.tick).let { k -> layout.chordBox(k)?.let { k to it } } } }
+                val host = old.lastOrNull { (_, o) -> b[0] > (o[0] + o[2]) / 2 && b[0] - o[2] < 2.5f && b[1] < o[3] && b[3] > o[1] - .5f }
+                val prefix = host?.let { (k, _) -> out.bar(k.part, k.staff, k.measure).chords.firstOrNull { it.tick == k.tick }?.text }
+                val more = if (prefix == null) null else reader.read(g.map { strokes[it] }, prefix, host.second.let { max(it[3] - it[1], b[3] - b[1]) })?.takeIf { it.p > SURE }
+                val roots = root(g)
+                if (more != null && (roots == null || more.p > roots.minOf { it.second.p })) {
+                    val (k, o) = host!!
+                    out = edits.setChord(out, k.part, k.staff, k.measure, k.tick, more.text); used += g
+                    done[k] = floatArrayOf(min(o[0], b[0]), min(o[1], b[1]), max(o[2], b[2]), max(o[3], b[3]))
+                } else for ((p, r) in roots.orEmpty()) {
+                    val q = box(p); val mp = sys.measures.last { it === sys.measures[0] || it.x0 <= q[0] + 1 }; val m = mp.index; val cap = out.capacity(m); val beat = score.times[m].beat
+                    // a cifra vale a partir da nota ou do tempo mais perto do começo dela
+                    val notes = layout.events.values.filter { it.page == page && it.loc.measure == m }.map { it.tick to it.x }
+                    val free = (0 until cap step beat).map { it to mp.xAt(it, cap) } + notes
+                    val open = free.filter { (t, _) -> done.keys.none { it.part == sp.part && it.staff == sp.staff && it.measure == m && it.tick >= t } }
+                    val tick = (open.filter { it in notes && abs(it.second - q[0]) < 1.8f }.ifEmpty { open }.minByOrNull { abs(it.second - q[0]) } ?: continue).first
+                        .let { t -> if (t == beat && notes.isEmpty() && out.bar(sp.part, sp.staff, m).chords.isEmpty()) 0 else t }      // sozinha num compasso vazio, é do começo dele
+                    out = edits.setChord(out, sp.part, sp.staff, m, tick, r.text); used += p; done[Mark.Chord(sp.part, sp.staff, m, tick)] = q
+                }
+            }
+        }
+        return Triple(out, done, used)
+    }
+
+    private fun music(score: Score, layout: Layout, page: Int, strokes: List<Stroke>, voice: Int): InkResult {
         fun top(y: Float) = layout.staffAt(page, y)!!.second.y
         val onPage = layout.events.values.filter { it.page == page }
 
@@ -373,6 +438,8 @@ class InkInterpreter(private val edits: Edits, private val newId: () -> Long, pr
     }
 
     private companion object {
+        /** Segurança mínima para aceitar uma cifra. */
+        const val SURE = .3f
         val NOTE = mapOf("Whole-Note" to Base.WHOLE, "Half-Note" to Base.HALF, "Quarter-Note" to Base.QUARTER, "Eighth-Note" to Base.EIGHTH,
             "Sixteenth-Note" to Base.N16, "Thirty-Two-Note" to Base.N32, "Sixty-Four-Note" to Base.N64)
         val REST = mapOf("Quarter-Rest" to Base.QUARTER, "Eighth-Rest" to Base.EIGHTH, "Sixteenth-Rest" to Base.N16, "Thirty-Two-Rest" to Base.N32, "Sixty-Four-Rest" to Base.N64)

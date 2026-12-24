@@ -169,9 +169,25 @@ class EditorModel(context: Context, private val library: Library, val id: String
 
     var clefSpot by mutableStateOf<ClefSpot?>(null)
 
-    /** Toque numa clave abre a tela dela. */
-    fun openClef(page: Int, x: Float, y: Float): Boolean {
+    /** Cifra em edição, ou o lugar de uma nova. */
+    var chordSpot by mutableStateOf<Mark.Chord?>(null)
+
+    /** Cifra na nota escolhida ou no início do compasso marcado. */
+    fun chordHere() {
+        val l = score!!.locate().firstOrNull { it.second.id in selection }?.first
+        chordSpot = if (l != null) Mark.Chord(l.part, l.staff, l.measure, score!!.voice(l).take(l.index).sumOf { it.ticks }) else spot?.let { Mark.Chord(it.part, it.staff, it.measure, 0) }
+    }
+
+    /** A pessoa segurou o "+" do fim da partitura: perguntar quantos compassos. */
+    var askMeasures by mutableStateOf(false)
+    /** Compassos acabaram de entrar no fim: a tela o mantém à vista quando a nova gravação chegar. */
+    var grew = false
+    fun addMeasures(n: Int) { grew = true; edit { addMeasures(it, it.measures.size, n) } }
+
+    /** Toque numa clave ou cifra abre a tela dela. */
+    fun openSign(page: Int, x: Float, y: Float): Boolean {
         val d = doc?.takeIf { it.score === score } ?: return false
+        (d.layout.markAt(page, x, y, .3f) as? Mark.Chord)?.let { chordSpot = it; return true }
         val c = d.layout.clefHit(page, x, y) ?: return false
         if (d.score.parts[c.part].inst.drums) messages.trySend("A pauta de percussão usa só a clave de percussão") else clefSpot = ClefSpot(c.part, c.staff, c.measure, c.tick)
         return true
@@ -183,7 +199,7 @@ class EditorModel(context: Context, private val library: Library, val id: String
     fun erase(marks: Set<Mark>) { edit { erase(it, marks) } }
 
     fun tap(page: Int, x: Float, y: Float) {
-        if (openClef(page, x, y)) return
+        if (openSign(page, x, y)) return
         val h = hit(page, x, y)
         spot = spotAt(page, x, y)
         selection = when { h == null -> emptySet(); h in selection -> selection - h; tool == Tool.SELECT -> selection + h; else -> setOf(h) }
@@ -203,7 +219,7 @@ class EditorModel(context: Context, private val library: Library, val id: String
     fun insertAt(page: Int, x: Float, y: Float) {
         val d = doc ?: return
         if (d.score !== score) return
-        if (openClef(page, x, y)) return
+        if (openSign(page, x, y)) return
         val at = spotAt(page, x, y) ?: return
         val (sys, sp) = d.layout.staffAt(page, y)!!
         val top = d.layout.topAt(sys, sp, x)

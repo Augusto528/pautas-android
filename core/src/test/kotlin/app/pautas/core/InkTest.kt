@@ -168,4 +168,27 @@ class InkTest {
         assertEquals(3, s.measures.size); assertEquals("a4:QUARTER b4:QUARTER c5:HALF", show(0))
         assertNotNull(over(Mark.ClefAt(0, 0, 0, 0)).message)
     }
+
+    // ---- cifras ----
+
+    private fun f(x: Float, y: Float) = listOf(path(x + 1.6f to y - 2.6f, x to y - 2.6f), path(x to y - 2.6f, x to y), path(x to y - 1.4f, x + 1.2f to y - 1.4f))
+    private fun c(x: Float, y: Float) = listOf((0..20).map { (PI * (.25 + it * 1.5 / 20)) }.let { a -> Stroke(FloatArray(21) { x + 1 + cos(a[it]).toFloat() }, FloatArray(21) { y - 1.3f - 1.3f * sin(a[it]).toFloat() }) })
+    private fun sharp(x: Float, y: Float) = listOf(path(x + .35f to y - 2f, x + .25f to y), path(x + .85f to y - 2.1f, x + .75f to y - .1f), path(x to y - 1.2f, x + 1.1f to y - 1.4f), path(x to y - .6f, x + 1.1f to y - .8f))
+    private fun seven(x: Float, y: Float) = listOf(path(x to y - 2f, x + 1.1f to y - 2f, x + .4f to y))
+    private fun chords(m: Int, p: Int = 0) = s.bar(p, 0, m).chords.joinToString(" ") { "${it.tick * 4 / TPQ / 4}:${it.text}" }
+
+    @Test fun `cifra acima da pauta, com sufixo escrito depois, e borracha por rabisco`() {
+        val a = x(0); val r = write(f(a, y - 1.5f)); assertEquals("0:F", chords(0), r.labels.toString()); assertEquals("", show(0)); assertEquals(emptyList(), r.rejected)
+        write(sharp(a + 2, y - 1.5f), seven(a + 3.6f, y - 1.7f)); assertEquals("0:F#7", chords(0))
+        // a mesma leva pode trazer nota e cifra; cada uma vai para o seu lugar
+        write(quarter(x(1), y + 3), c(x(1), y - 1.5f), f(x(1) + 7, y - 1.5f)); assertEquals("g4:QUARTER", show(1)); assertEquals("0:C", chords(1).substringBefore(" ")); assertTrue(chords(1).endsWith(":F"))
+        // entre as pautas, vale a de baixo
+        write(f(x(2), l.systems[0].staves[1].y - 1.2f)); assertEquals("0:F", chords(2, 1)); assertEquals("", chords(2))
+        val b = l.chordBox(Mark.Chord(0, 0, 0, 0))!!
+        write(listOf(path(*Array(9) { (if (it % 2 == 0) b[0] - .5f else b[2] + .5f) to b[1] + (b[3] - b[1]) * it / 8 }))); assertEquals("", chords(0))
+    }
+
+    @Test fun `sustenido junto de nota acima da pauta continua sendo acidente`() {
+        write(quarter(x(0) + 2, y - 3)); write(sharp(pos(0, 0).x - 2f, y - 1.95f)); assertEquals("e6", s.bar(0, 0, 0).voices[0][0].notes[0].let { "cdefgab"[it.pitch.step] + "${it.pitch.octave}" }); assertEquals("", chords(0)); assertEquals(1, s.bar(0, 0, 0).voices[0][0].notes[0].pitch.alter)
+    }
 }

@@ -145,6 +145,18 @@ class AppTest {
         rule.onNodeWithContentDescription("Anotar à mão").performClick(); rule.waitForIdle()
         for (d in 0..1) pen(view, (0..30).map { i -> x + i * .5f to y - 5 - d * 2 + sin(i * .6f) })      // dois traços seguidos
         until(20000) { saved().drawings.map { it.measure } == listOf(0, 0) }; until(20000) { true }; shot("5-anotada")
+        // cifra escrita à mão acima do compasso, corrigida na tela dela; depois o "+" no fim
+        rule.onNodeWithContentDescription("Escrever").performClick(); rule.waitForIdle()
+        Engraver(saved()).layout().systems[0].let { q -> val cx = q.measures[1].contentX + 1; val cy = q.staves[0].y - 4f
+            pen(view, (0..20).map { i -> cx + 1.8f - i * .09f to cy - 1.4f }); pen(view, (0..20).map { i -> cx to cy - 1.4f + i * .14f }); pen(view, (0..10).map { i -> cx + i * .13f to cy }) }       // F em três traços
+        until(20000) { saved().bar(0, 0, 1).chords.map { it.text } == listOf("F") }
+        fun tapChord() = Engraver(saved()).layout().chordBox(saved().bar(0, 0, 1).chords[0].let { Mark.Chord(0, 0, 1, it.tick) })!!.let { b -> SystemClock.sleep(400); stylus(view, at(b[0] + .7f, b[3] - 1)) }
+        until(20000) { rule.waitForIdle(); true }; tapChord()
+        until(20000) { rule.onAllNodesWithText("Cifra no compasso 2").fetchSemanticsNodes().isNotEmpty() }
+        rule.onNode(hasSetTextAction()).performTextReplacement("F# m7/c#"); shot("5-cifra"); rule.onNodeWithText("Salvar").performClick()
+        until(20000) { saved().bar(0, 0, 1).chords == listOf(ChordAt(0, "F#m7/C#")) }; shot("5-cifra-na-partitura")
+        val bars = saved().measures.size; fun plus() = Engraver(saved()).layout().let { q -> val z = q.systems.last(); assertEquals(0, z.page); at(minOf(z.measures.last().x1 + 2.6f, q.pages[0].w - 2), z.staves[0].y + 2) }
+        if (Engraver(saved()).layout().pages.size == 1) { stylus(view, plus()); until(20000) { saved().measures.size == bars + 4 }; assertEquals(Barline.FINAL, saved().measures.last().barline) }
         rule.onNodeWithContentDescription("Mais opções").performClick(); rule.onNodeWithText("Instrumentos e volumes").performClick(); shot("5-partes")
         rule.onNodeWithText("Fechar").performClick()
         rule.onNodeWithContentDescription("Voltar").performClick()

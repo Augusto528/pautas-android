@@ -34,7 +34,7 @@ class Stroke(val xs: FloatArray, val ys: FloatArray) {
  * Treinada por tools/recognizer/train.py; a rasterização aqui deve ser idêntica à de lá.
  * [last]: pesos e vieses da última camada ajustados para a letra de alguém; sem eles valem os de fábrica.
  */
-class SymbolNet(bytes: ByteArray, last: FloatArray? = null) {
+class SymbolNet(bytes: ByteArray, last: FloatArray? = null, classes: Int = CLASSES.size) {
     private class Layer(val w: FloatArray, val b: FloatArray)
     private val c1: Layer; private val c2: Layer; private val c3: Layer; private val d1: Layer; private val d2: Layer
 
@@ -45,14 +45,14 @@ class SymbolNet(bytes: ByteArray, last: FloatArray? = null) {
             return Layer(FloatArray(n) { buf.get() * s }, FloatArray(out) { buf.float })
         }
         c1 = layer(3 * 3 * 3 * 16, 16); c2 = layer(3 * 3 * 16 * 32, 32); c3 = layer(3 * 3 * 32 * 48, 48)
-        d1 = layer((4 * 4 * 48 + 3) * FEATURES, FEATURES); layer(FEATURES * CLASSES.size, CLASSES.size).let { l -> d2 = if (last == null) l else Layer(last.copyOf(l.w.size), last.copyOfRange(l.w.size, l.w.size + l.b.size)) }
+        d1 = layer((4 * 4 * 48 + 3) * FEATURES, FEATURES); layer(FEATURES * classes, classes).let { l -> d2 = if (last == null) l else Layer(last.copyOf(l.w.size), last.copyOfRange(l.w.size, l.w.size + l.b.size)) }
         require(!buf.hasRemaining()) { "Pesos incompatíveis com a rede" }
     }
 
     /** Pesos (característica x classe) e, no fim, vieses da última camada. */
     val last get() = d2.w + d2.b
 
-    /** Probabilidade de cada classe de [CLASSES]. */
+    /** Probabilidade de cada classe: as de [CLASSES] ou, na rede das cifras, as de [ChordReader.CLASSES]. */
     fun classify(strokes: List<Stroke>): FloatArray = dense(features(strokes), d2).also(::softmax)
 
     /** O que a rede vê num desenho, antes de decidir a classe. */

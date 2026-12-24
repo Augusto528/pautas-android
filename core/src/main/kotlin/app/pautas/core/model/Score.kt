@@ -190,7 +190,7 @@ data class Measure(
 
 /** Conteúdo de um compasso em uma pauta. As vozes podem estar incompletas: o que falta soa como pausa. */
 @Serializable
-data class Bar(val voices: List<List<Event>> = listOf(emptyList()), /** Clave nova já no início. */ val clef: Clef? = null, /** Claves no meio, em ordem. */ val changes: List<ClefChange> = emptyList()) {
+data class Bar(val voices: List<List<Event>> = listOf(emptyList()), /** Clave nova já no início. */ val clef: Clef? = null, /** Claves no meio, em ordem. */ val changes: List<ClefChange> = emptyList(), /** Cifras acima da pauta, em ordem. */ val chords: List<ChordAt> = emptyList()) {
     val isEmpty get() = voices.all { it.isEmpty() }
 }
 
@@ -274,7 +274,7 @@ data class Score(
                 val same = keyFits(p.inst, keys[m], written)
                 fun move(q: Pitch): Pitch { val midi = q.midi + d * p.inst.semis; val n = Pitch.ofDiatonic(q.diatonic + d * p.inst.steps); val a = midi - n.midi
                     return if (same && a in -2..2) n.copy(alter = a) else Pitch.ofMidi(midi, key) }
-                b.copy(voices = b.voices.map { v -> v.map { e -> e.copy(notes = e.notes.map { it.copy(pitch = move(it.pitch)) }.sortedBy { it.pitch }, graces = e.graces.map(::move)) } })
+                b.copy(voices = b.voices.map { v -> v.map { e -> e.copy(notes = e.notes.map { it.copy(pitch = move(it.pitch)) }.sortedBy { it.pitch }, graces = e.graces.map(::move)) } }, chords = b.chords.map { it.copy(text = Chords.map(it.text, ::move)) })
             }) }) }
     })
 

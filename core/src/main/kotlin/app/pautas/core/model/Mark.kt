@@ -22,6 +22,7 @@ sealed interface Mark {
     data class Flag(val ids: List<Long>) : Mark
     data class Line(val span: Span) : Mark
     data class ClefAt(val part: Int, val staff: Int, val measure: Int, val tick: Int) : Mark
+    data class Chord(val part: Int, val staff: Int, val measure: Int, val tick: Int) : Mark
     data class Drawn(val id: Long) : Mark
     data class Key(val measure: Int) : Mark
     data class Time(val measure: Int) : Mark

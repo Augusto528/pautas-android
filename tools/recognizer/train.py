@@ -163,11 +163,15 @@ def build(W, aug, seed):
     return [np.concatenate(c) for c in zip(*R)]
 
 def main():
-    import jax, jax.numpy as jnp, optax
     root, out = sys.argv[1:3]; ep = int(sys.argv[3]) if len(sys.argv) > 3 else 12
     W = load(root); tr, te = W[:80], W[80:]   # escritores 81-100 nunca vistos no treino
     if len(sys.argv) > 4: tr = tr + load_app(sys.argv[4])
-    Xt, Zt, Yt = build(te, 0, 9); X, Z, Y = build(tr, 10, 100)
+    fit(build(tr, 10, 100), build(te, 0, 9), CLASSES, out, ep)
+
+def fit(train, test, CLASSES, out, ep):
+    """Treina a rede de SymbolNet.kt, mostra o acerto por classe e grava os pesos."""
+    import jax, jax.numpy as jnp, optax
+    X, Z, Y = train; Xt, Zt, Yt = test
     print('treino', X.shape, 'teste', Xt.shape, flush=True)
     rng = np.random.default_rng(0); N = len(CLASSES)
     ini = lambda *s: jnp.asarray(rng.normal(0, np.sqrt(2/np.prod(s[:-1])), s), jnp.float32)

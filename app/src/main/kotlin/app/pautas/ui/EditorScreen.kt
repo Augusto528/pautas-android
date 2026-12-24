@@ -67,6 +67,8 @@ fun EditorScreen(library: Library, id: String, onClose: () -> Unit) {
         Sheet.LYRICS -> score.locate().firstOrNull { it.second.id in m.selection }?.second.let { if (it == null) close() else LyricsDialog(m, score, it.id, close) }
         Sheet.NONE -> {}
     }
+    m.chordSpot?.let { ChordDialog(m, score, it) { m.chordSpot = null } }
+    if (m.askMeasures) MoreMeasuresDialog(m) { m.askMeasures = false }
     m.clefSpot?.let { ClefDialog(m, score, it) { m.clefSpot = null } }
 }
 
@@ -149,7 +151,7 @@ private fun Palette(m: EditorModel, open: (Sheet) -> Unit) {
             Tool.ERASER -> "Passe sobre um símbolo para apagar só ele."
             Tool.SELECT -> "Toque numa nota ou arraste para marcar uma área. Dois toques pegam o compasso inteiro."
             Tool.ANNOTATE -> "Desenhe à vontade: anotações não viram notas, e a borracha as apaga."
-            else -> "Escreva na pauta e pare um instante. Para editar uma nota, toque nela com o dedo."
+            else -> "Escreva na pauta, ou a cifra acima dela, e pare um instante. Para editar, toque com o dedo."
         }, Modifier.weight(1f).padding(horizontal = 12.dp), color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
         else Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically) {
             val one = if (has && m.selection.size == 1) m.score?.locate()?.firstOrNull { it.second.id in m.selection }?.second else null
@@ -212,6 +214,7 @@ private fun Palette(m: EditorModel, open: (Sheet) -> Unit) {
         }
         // sempre à vista, mesmo quando o resto da paleta precisa rolar
         if (has) PaletteButton("Apagar", icon = Icons.Delete, width = 40.dp) { m.delete() }
+        if (m.spot != null || has) TextButton({ m.chordHere() }, Modifier.widthIn(min = 40.dp), contentPadding = PaddingValues(6.dp)) { Text("Cifra") }
         if (m.spot != null) PaletteButton("Colar", icon = Icons.Paste, width = 40.dp) { m.paste() }
         TextButton({ m.voice = 1 - m.voice }, contentPadding = PaddingValues(8.dp)) { Text("Voz ${m.voice + 1}") }
         FilledTonalButton({ open(Sheet.MEASURE) }, enabled = m.spot != null, contentPadding = PaddingValues(horizontal = 16.dp)) { Text(m.spot?.let { "Compasso ${it.measure + 1}" } ?: "Compasso") }

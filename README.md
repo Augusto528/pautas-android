@@ -20,9 +20,11 @@ Cada pull request compila, roda os testes locais e repete o roteiro num emulador
 ## Como usar
 
 - **Escrever:** caneta ligada (ícone de lápis), escreva na pauta e pare um instante. O que não foi entendido fica vermelho e pode ser reescrito ou limpo. Rabiscar por cima de um símbolo o apaga. Sem caneta, ligue "Escrever com o dedo" no menu.
-- **Apagar:** a borracha tira um símbolo de cada vez, sem levar os vizinhos: clave, armadura, fórmula, barra, acidente, ponto, ligadura, dinâmica, articulação ou uma nota só do acorde. A haste leva a figura toda. A bandeirola só sai se a nota mais longa couber no compasso.
+- **Apagar:** a borracha tira um símbolo de cada vez, sem levar os vizinhos: clave, cifra, armadura, fórmula, barra, acidente, ponto, ligadura, dinâmica, articulação ou uma nota só do acorde. A haste leva a figura toda. A bandeirola só sai se a nota mais longa couber no compasso.
 - **Navegar:** um dedo rola, dois dão zoom.
 - **Editar:** toque numa nota para selecionar, dois toques para o compasso inteiro; no modo Selecionar, arraste para mudar a altura ou marcar uma área. O botão da caneta também seleciona.
+- **Cifra:** escreva acima da pauta, com a caneta: letra de A a G, `#` ou `b`, sufixo (`m`, `7`, `m7`, `7M`, `6`, `9`, `4`, `5`, `11`, `13`, `°`, `+`…) e baixo depois de `/`. O sufixo pode vir depois, ao lado da letra. Toque numa cifra para corrigir ou mudar de lugar; o botão **Cifra** abre a mesma tela para digitar. Vai para o PDF, o MusicXML e a impressão, acompanha o som real e não toca na reprodução.
+- **Mais compassos:** o **+** depois da última barra acrescenta quatro; segure para escolher 1, 4, 8 ou 16.
 - **Letra:** selecione a nota onde ela começa e toque em **Letra**. Espaço separa palavras, hífen separa sílabas, `_` prolonga e `*` pula uma nota.
 - **Apoggiatura:** no modo Inserir notas, ligue a apoggiatura e toque na altura desejada, junto da nota. **Oitavas** sobe e desce notas ou põe a linha 8va/8vb, que muda o som e deixa as notas no lugar.
 - **Som real:** no menu, com instrumentos transpositores. As alturas passam a ser as que soam; o MusicXML e o PDF de uma parte só continuam saindo nas alturas escritas.
@@ -59,6 +61,8 @@ O formato exportado é o mesmo do app de iPad; `tools/recognizer/train.py` aceit
 - Letra, apoggiaturas e linhas de oitava entram pela paleta, não pela caneta. Linhas de duas oitavas (15ma) e pausas de vários compassos ainda não existem.
 - Copiar e colar entre partituras exige que as duas estejam no mesmo modo de som real. Anotações à mão vão para a tela, o PDF e a impressão, mas não para o MusicXML.
 
+- Cifras: 92% saem inteiras certas (tônica 94%, letra sozinha 96%), medido em 2.000 cifras montadas com letras e acidentes reais de pessoas fora do treino, mas escritos em papel ou soltos, não como cifras num tablet. O erro mais comum é trocar 6 por b. Dos símbolos musicais escritos acima da pauta, 3,6% viram cifra, quase todos o C de compasso quaternário. Sufixos com parênteses, `sus`, `add` e `dim` só digitados. Copiar e colar notas não leva as cifras.
+
 ## Organização
 
 | Pasta | Conteúdo |
@@ -76,6 +80,7 @@ O formato exportado é o mesmo do app de iPad; `tools/recognizer/train.py` aceit
 
 A rede foi treinada com o [HOMUS](https://github.com/apacha/OMR-Datasets), 15 mil símbolos escritos à mão por 100 músicos. O dataset não está neste repositório.
 Dinâmicas, acentos, fermatas e o "3" de tercina não existem no HOMUS e foram treinados com desenhos sintéticos.
-Para repetir a avaliação com os escritores separados do treino: `PAUTAS_HOMUS=<pasta HOMUS> gradlew :core:test --tests "*HomusEval*"`.
+As cifras têm uma rede própria (`train_chords.py`), treinada com letras e algarismos do NIST Special Database 19, afinados até virarem traços, e com os sustenidos e bemóis do HOMUS.
+Para repetir a avaliação com os escritores separados do treino: `PAUTAS_HOMUS=<pasta HOMUS> gradlew :core:test --tests "*HomusEval*"`. Para as cifras, junte `PAUTAS_CIFRAS=<saida.bin.teste.json>`, gravado pelo treino.
 
 Veja [NOTICE.md](NOTICE.md) para licenças de terceiros.

@@ -160,6 +160,7 @@ class Edits(private val newId: () -> Long) {
             is Mark.Group -> toggleTuplet(s, setOf(k.id), 3, 2)
             is Mark.Grace -> event { e -> e.copy(graces = e.graces.filterIndexed { i, _ -> i != k.index }) }
             is Mark.Lyric -> event { e -> e.copy(lyrics = e.lyrics.mapIndexed { i, t -> if (i == k.verse) "" else t }.dropLastWhile { it.isEmpty() }) }
+            is Mark.Chord -> setChord(s, k.part, k.staff, k.measure, k.tick, "")
             is Mark.Drawn -> s.copy(drawings = s.drawings.filter { it.id != k.id })
             is Mark.Line -> if (k.span.type.octave != 0) dropOttava(s, k.span) else s.copy(parts = s.parts.map { p -> p.copy(staves = p.staves.map { st -> if (k.span in st.spans) st.copy(spans = st.spans - k.span) else st }) })
             is Mark.ClefAt -> {
@@ -185,7 +186,7 @@ class Edits(private val newId: () -> Long) {
                 m.repeatEnd -> editMeasure(s, k.measure) { it.copy(repeatEnd = false) }
                 m.barline != Barline.NORMAL -> editMeasure(s, k.measure) { it.copy(barline = Barline.NORMAL) }
                 // a barra escrita no fim da partitura criou um compasso, ainda vazio
-                k.measure == s.measures.size - 2 && s.measures.last().let { it.time == null && it.key == null } && s.parts.all { p -> p.staves.all { st -> st.bars.last().let { it.isEmpty && it.clef == null && it.changes.isEmpty() } } } ->
+                k.measure == s.measures.size - 2 && s.measures.last().let { it.time == null && it.key == null } && s.parts.all { p -> p.staves.all { st -> st.bars.last().let { it.isEmpty && it.clef == null && it.changes.isEmpty() && it.chords.isEmpty() } } } ->
                     deleteMeasures(s, k.measure + 1, k.measure + 1)
                 else -> throw EditException("A barra simples separa os compassos. Para tirar um compasso, use o botão Compasso")
             } }
@@ -485,6 +486,13 @@ class Edits(private val newId: () -> Long) {
         st.copy(bars = st.bars.mapAt(m) { if (tick > 0) it.copy(changes = it.changes.filter { c -> c.tick != tick }) else it.copy(clef = null) })
     }
 
+    /** Escreve, troca ou, com [text] vazio, retira a cifra em [tick] do compasso [m]. */
+    fun setChord(score: Score, part: Int, staff: Int, m: Int, tick: Int, text: String): Score {
+        if (tick !in 0 until score.capacity(m)) throw EditException("A cifra ficaria fora do compasso ${m + 1}")
+        val t = if (text.isBlank()) null else Chords.clean(text) ?: throw EditException("\"${text.trim()}\" não é uma cifra. Comece com uma letra de A a G, como em F#m7 ou Bb/D")
+        return score.editStaff(part, staff) { st -> st.copy(bars = st.bars.mapAt(m) { b -> b.copy(chords = (b.chords.filter { it.tick != tick } + listOfNotNull(t?.let { ChordAt(tick, it) })).sortedBy { it.tick }) }) }
+    }
+
     /** Passa para o compasso seguinte as claves que não cabem mais no seu. */
     private fun carryClefs(score: Score): Score = score.copy(parts = score.parts.map { p -> p.copy(staves = p.staves.map { st ->
         if (st.bars.indices.all { m -> st.bars[m].changes.all { it.tick < score.capacity(m) } }) st
@@ -500,10 +508,10 @@ class Edits(private val newId: () -> Long) {
         val lens = { s: Score, r: IntRange -> r.map { s.capacity(it) } }
         val old = lens(score, m until end)
         val keepPickup = score.measures[m].length?.takeIf { it < time.ticks }
-        val music = score.parts.any { p -> p.staves.any { st -> st.bars.subList(m, end).any { !it.isEmpty } } }
+        val music = score.parts.any { p -> p.staves.any { st -> st.bars.subList(m, end).any { !it.isEmpty || it.chords.isNotEmpty() } } }
         if (!music) return carryClefs(editMeasure(score, m) { it.copy(time = time, length = keepPickup) })
 
-        val lastUsed = (m until end).last { i -> score.parts.any { p -> p.staves.any { !it.bars[i].isEmpty } } }
+        val lastUsed = (m until end).last { i -> score.parts.any { p -> p.staves.any { !it.bars[i].isEmpty || it.bars[i].chords.isNotEmpty() } } }
         val total = old.take(lastUsed - m + 1).sum()
         val first = keepPickup ?: time.ticks
         val need = 1 + (maxOf(0, total - first) + time.ticks - 1) / time.ticks
@@ -522,13 +530,14 @@ class Edits(private val newId: () -> Long) {
                 }
                 if (stream.all { it.isRest }) List(count) { emptyList() } else rebar(stream, caps)
             }
-            // as claves acompanham a música para os compassos novos
+            // as claves e cifras acompanham a música para os compassos novos
             val starts = old.runningFold(0, Int::plus); val news = caps.runningFold(0, Int::plus)
             val clefs = src.flatMapIndexed { i, b -> listOfNotNull(b.clef?.let { starts[i] to it }) + b.changes.map { starts[i] + it.tick to it.clef } }
+            val chords = src.flatMapIndexed { i, b -> b.chords.map { starts[i] + it.tick to it.text } }
             st.copy(bars = st.bars.subList(0, m) + List(count) { i ->
                 val vs = voices.map { it[i] }.dropLastWhile { v -> v.all { it.isRest } }.ifEmpty { listOf(emptyList()) }
                 val mine = clefs.filter { (t, _) -> t >= news[i] && (t < news[i + 1] || i == count - 1) }.map { (t, c) -> ClefChange(t - news[i], c) }
-                Bar(vs, mine.firstOrNull { it.tick == 0 }?.clef, mine.filter { it.tick > 0 })
+                Bar(vs, mine.firstOrNull { it.tick == 0 }?.clef, mine.filter { it.tick > 0 }, chords.filter { (t, _) -> t >= news[i] && t < news[i + 1] }.map { (t, c) -> ChordAt(t - news[i], c) })
             } + st.bars.drop(m + count))
         }) })))
     }
