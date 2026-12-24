@@ -189,7 +189,7 @@ class InkInterpreter(private val edits: Edits, private val newId: () -> Long, pr
                 val (_, sp, mp) = measureAt(n.x, n.headY ?: n.f.cy)
                 // vale a clave escrita agora à esquerda da nota ou, sem ela, a última desenhada
                 val sys = layout.systems.first { it.page == page && sp in it.staves }
-                val clefTop = (clefsNow.filter { (f, s, _) -> s === sp && f.cx < n.x }.maxByOrNull { it.first.cx }?.third ?: layout.clefAt(sys, sp, n.x)).top
+                val clefTop = (clefsNow.filter { (f, s, _) -> s === sp && f.cx < n.x }.maxByOrNull { it.first.cx }?.third ?: layout.clefAt(sys, sp, n.x)).let { layout.topAt(sys, sp, n.x, it) }
                 fun pitch(y: Float, l: Loc): Pitch {
                     val d = clefTop - ((y - sp.y) * 2).roundToInt()
                     val a = n.alters.minByOrNull { abs(it.first - y) }?.takeIf { abs(it.first - y) < 1.1f }?.second
@@ -257,7 +257,7 @@ class InkInterpreter(private val edits: Edits, private val newId: () -> Long, pr
             val right = row.withIndex().count { (i, f) -> i < 7 && (top - ((middle(f) - sp.y) * 2).roundToInt()).mod(7) == order[i] }
             val part = out.parts[sp.part]; val m = target(row[0], mp, layout, sp, out)
             val key = if (row[0].kind == "Natural") 0.takeIf { row.size >= 2 && m > 0 && abs(out.writtenKey(part, m - 1)) == row.size }
-                else (-7..7).sortedBy { abs(it) }.firstOrNull { part.inst.writtenKey(it) == if (row[0].kind == "Flat") -row.size else row.size }?.takeIf { row.size >= 2 && right * 2 >= row.size }
+                else (-7..7).sortedBy { abs(it) }.firstOrNull { (if (out.concert) it else part.inst.writtenKey(it)) == if (row[0].kind == "Flat") -row.size else row.size }?.takeIf { row.size >= 2 && right * 2 >= row.size }
             if (key == null || part.inst.drums) rejected += row else out = edits.setKey(out, m, key)
         }
         // duas linhas juntas são barra dupla (no último compasso, a final); três ou mais, com a grossa cheia de traços, são a final

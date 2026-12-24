@@ -77,7 +77,7 @@ class Edits(private val newId: () -> Long) {
         for (v in score.bar(l.part, l.staff, l.measure).voices) {
             t = 0
             for (e in v) {
-                if (t < at) e.notes.firstOrNull { it.pitch.diatonic == diatonic }?.let { n -> if (best == null || t >= best!!.first) best = t to n.pitch.alter }
+                if (t < at) (e.notes.firstOrNull { it.pitch.diatonic == diatonic }?.pitch ?: e.graces.lastOrNull { it.diatonic == diatonic })?.let { p -> if (best == null || t >= best!!.first) best = t to p.alter }
                 t += e.ticks
             }
         }
@@ -131,7 +131,8 @@ class Edits(private val newId: () -> Long) {
         val gone = marks.filterIsInstance<Mark.Whole>().map { it.id } + heads.filter { (id, l) -> find(score, id)?.let { score.event(it).notes.size <= l.size } == true }.keys
         // fórmula e compassos por último: mudam o endereço do resto
         val (late, early) = marks.partition { it is Mark.Time || it is Mark.Bar }
-        for (k in early) when {
+        // de trás para a frente: apagar uma apoggiatura renumera as seguintes
+        for (k in early.sortedByDescending { (it as? Mark.Grace)?.index ?: 0 }) when {
             k is Mark.Whole || k is Mark.OfEvent && k.id in gone -> {}
             k is Mark.Flag -> k.ids.filter { it !in gone }.let { l -> if (l.isNotEmpty()) attempt { l.fold(out) { s, id -> longer(s, id) } } }
             else -> attempt { erase(out, k) }
@@ -149,14 +150,18 @@ class Edits(private val newId: () -> Long) {
         fun event(f: (Event) -> Event) = mapEvents(s, setOf((k as Mark.OfEvent).id)) { e, _, _ -> f(e) }
         return when (k) {
             is Mark.Head -> event { e -> e.copy(notes = e.notes.filter { it.pitch.diatonic != k.diatonic }) }
-            is Mark.Accidental -> setAlter(s, setOf(k.id), defaultAlter(s, find(s, k.id) ?: return s, k.diatonic), k.diatonic)
+            is Mark.Accidental -> { val l = find(s, k.id) ?: return s
+                setAlter(s, setOf(k.id), s.event(l).graces.lastOrNull { it.diatonic == k.diatonic }?.alter ?: defaultAlter(s, l, k.diatonic), k.diatonic) }
             is Mark.Dot -> s.event(find(s, k.id) ?: return s).dur.let { setDuration(s, k.id, it.base, max(0, it.dots - 1)) }
             is Mark.Art -> event { it.copy(articulations = it.articulations - k.a) }
             is Mark.Dyn -> event { it.copy(dynamic = null) }
             is Mark.Words -> event { it.copy(text = null) }
             is Mark.Tie -> event { e -> e.copy(notes = e.notes.map { if (it.pitch.diatonic == k.diatonic) it.copy(tie = false) else it }) }
             is Mark.Group -> toggleTuplet(s, setOf(k.id), 3, 2)
-            is Mark.Line -> s.copy(parts = s.parts.map { p -> p.copy(staves = p.staves.map { st -> if (k.span in st.spans) st.copy(spans = st.spans - k.span) else st }) })
+            is Mark.Grace -> event { e -> e.copy(graces = e.graces.filterIndexed { i, _ -> i != k.index }) }
+            is Mark.Lyric -> event { e -> e.copy(lyrics = e.lyrics.mapIndexed { i, t -> if (i == k.verse) "" else t }.dropLastWhile { it.isEmpty() }) }
+            is Mark.Drawn -> s.copy(drawings = s.drawings.filter { it.id != k.id })
+            is Mark.Line -> if (k.span.type.octave != 0) dropOttava(s, k.span) else s.copy(parts = s.parts.map { p -> p.copy(staves = p.staves.map { st -> if (k.span in st.spans) st.copy(spans = st.spans - k.span) else st }) })
             is Mark.ClefAt -> {
                 val part = s.parts[k.part]; val st = part.staves[k.staff]; val first = part.inst.clefs.getOrElse(k.staff) { st.clef }
                 when {
@@ -227,14 +232,12 @@ class Edits(private val newId: () -> Long) {
         e.copy(notes = e.notes.map { n ->
             val d = (n.pitch.diatonic + steps).coerceIn(5, 65)
             n.copy(pitch = Pitch.ofDiatonic(d, if (part.inst.drums) 0 else keyAlter(d.mod(7), score.writtenKey(part, m))), tie = false)
-        })
+        }, graces = e.graces.map { g -> (g.diatonic + steps).coerceIn(5, 65).let { d -> Pitch.ofDiatonic(d, if (part.inst.drums) 0 else keyAlter(d.mod(7), score.writtenKey(part, m))) } })
     }
 
     fun transpose(score: Score, ids: Set<Long>, semitones: Int): Score = mapEvents(score, ids) { e, part, m ->
-        if (part.inst.drums) e else e.copy(notes = e.notes.map { n ->
-            n.copy(pitch = if (semitones % 12 == 0) n.pitch.copy(octave = n.pitch.octave + semitones / 12)
-            else Pitch.ofMidi((n.pitch.midi + semitones).coerceIn(12, 120), score.writtenKey(part, m)))
-        })
+        fun move(p: Pitch) = if (semitones % 12 == 0) p.copy(octave = p.octave + semitones / 12) else Pitch.ofMidi((p.midi + semitones).coerceIn(12, 120), score.writtenKey(part, m))
+        if (part.inst.drums) e else e.copy(notes = e.notes.map { it.copy(pitch = move(it.pitch)) }, graces = e.graces.map(::move))
     }
 
     /** Aplica o acidente às notas de [ids] ([diatonic] restringe a uma nota do acorde). */
@@ -252,6 +255,77 @@ class Edits(private val newId: () -> Long) {
 
     fun setDynamic(score: Score, ids: Set<Long>, d: Dynamic?) = mapEvents(score, ids) { e, _, _ -> e.copy(dynamic = d) }
     fun setText(score: Score, id: Long, t: String?) = mapEvents(score, setOf(id)) { e, _, _ -> e.copy(text = t?.trim()?.ifEmpty { null }) }
+
+    /** Acrescenta uma apoggiatura antes da nota [id], depois das que já houver; a mesma altura de novo a retira. */
+    fun toggleGrace(score: Score, id: Long, pitch: Pitch): Score = mapEvents(score, setOf(id)) { e, _, _ ->
+        if (e.isRest) throw EditException("A apoggiatura precisa de uma nota depois dela")
+        val has = e.graces.any { it.diatonic == pitch.diatonic }
+        if (!has && e.graces.size >= 6) throw EditException("No máximo seis apoggiaturas por nota")
+        e.copy(graces = if (has) e.graces.filter { it.diatonic != pitch.diatonic } else e.graces + pitch)
+    }
+
+    // ---- letra ----
+
+    /** Notas que recebem sílaba a partir de [id], na mesma voz: as que não são continuação de uma ligadura. */
+    private fun singable(score: Score, id: Long): List<Event> {
+        val l = find(score, id) ?: return emptyList()
+        var tied = false
+        return score.parts[l.part].staves[l.staff].bars.flatMap { it.voices.getOrElse(l.voice) { emptyList() } }
+            .filter { e -> val sing = !e.isRest && !tied; tied = !e.isRest && e.notes.all { it.tie }; sing }.dropWhile { it.id != id }
+    }
+
+    /** Letra da [verse]ª estrofe a partir da nota [id], como se digita. */
+    fun lyrics(score: Score, id: Long, verse: Int): String = buildString {
+        for (e in singable(score, id)) { val s = e.lyrics.getOrElse(verse) { "" }.ifEmpty { "*" }; if (isNotEmpty() && !endsWith("-")) append(' '); append(s) }
+    }.trimEnd('*', ' ')
+
+    /** Distribui [text] a partir da nota [id]: espaço separa palavras, "-" separa sílabas, "_" prolonga a anterior e "*" pula uma nota. */
+    fun setLyrics(score: Score, id: Long, verse: Int, text: String): Score {
+        val to = singable(score, id)
+        if (to.isEmpty()) throw EditException("Escolha uma nota, e não uma pausa ou o fim de uma ligadura")
+        val syl = text.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }.flatMap { w -> w.split("-").filter { it.isNotEmpty() }.let { l -> l.mapIndexed { i, s -> if (i < l.lastIndex || w.endsWith("-")) "$s-" else s } } }
+        if (syl.size > to.size) throw EditException("Faltam notas para ${syl.size - to.size} sílaba(s) no fim da letra")
+        val new = to.withIndex().associate { (i, e) -> e.id to syl.getOrElse(i) { "" }.let { if (it == "*") "" else it } }
+        return mapEvents(score, new.keys) { e, _, _ -> e.copy(lyrics = List(maxOf(verse + 1, e.lyrics.size)) { if (it == verse) new.getValue(e.id) else e.lyrics.getOrElse(it) { "" } }.dropLastWhile { it.isEmpty() }) }
+    }
+
+    // ---- linha de oitava ----
+
+    /** As notas ficam no lugar em que estão escritas e passam a soar uma oitava acima ou abaixo; sem a linha, voltam. */
+    private fun shiftUnder(score: Score, part: Int, staff: Int, span: Span, sign: Int): Score {
+        val st = score.parts[part].staves[staff]; val ids = HashSet<Long>()
+        val with = if (span in st.spans) st else st.copy(spans = listOf(span))
+        st.bars.forEachIndexed { m, b -> for (v in b.voices) { var t = 0; for (e in v) { if (with.ottavaAt(m, t) == span) ids += e.id; t += e.ticks } } }
+        return transpose(score, ids, 12 * sign * span.type.octave)
+    }
+
+    private fun toggleOttava(score: Score, ids: Set<Long>, type: SpanType): Score {
+        var out = score; var done = false
+        score.parts.forEachIndexed { p, part -> if (!part.inst.drums) part.staves.forEachIndexed { s, st ->
+            val evs = st.bars.flatMap { b -> b.voices.firstOrNull { v -> v.any { it.id in ids } }.orEmpty() }.filter { it.id in ids }
+            if (evs.isNotEmpty()) { done = true
+                val span = Span(type, evs.first().id, evs.last().id)
+                if (span in st.spans) out = dropOttava(out, span)
+                else {
+                    val new = st.copy(spans = listOf(span))
+                    st.bars.forEachIndexed { m, b -> for (v in b.voices) { var t = 0; for (e in v) { if (new.ottavaAt(m, t) != null && st.ottavaAt(m, t) != null) throw EditException("Já existe uma linha de oitava nesse trecho. Apague-a antes"); t += e.ticks } } }
+                    out = shiftUnder(out, p, s, span, 1).editStaff(p, s) { it.copy(spans = it.spans + span) }
+                }
+            }
+        } }
+        if (!done) throw EditException("Selecione notas primeiro")
+        return out
+    }
+
+    private fun dropOttava(score: Score, span: Span): Score {
+        score.parts.forEachIndexed { p, part -> part.staves.forEachIndexed { s, st -> if (span in st.spans) return shiftUnder(score, p, s, span, -1).editStaff(p, s) { it.copy(spans = it.spans - span) } } }
+        return score
+    }
+
+    // ---- anotações ----
+
+    fun draw(score: Score, part: Int, staff: Int, measure: Int, xs: List<Float>, ys: List<Float>): Score =
+        score.copy(drawings = score.drawings + Drawing(newId(), score.parts[part].id, staff, measure, xs, ys))
 
     /** Liga cada nota à mesma altura do evento seguinte (ou desliga, se todas já estão ligadas). */
     fun toggleTie(score: Score, ids: Set<Long>): Score {
@@ -271,6 +345,7 @@ class Edits(private val newId: () -> Long) {
 
     /** Cria a ligadura/garfo entre o primeiro e o último evento de [ids] em cada pauta, ou remove se já existe. */
     fun toggleSpan(score: Score, ids: Set<Long>, type: SpanType): Score {
+        if (type.octave != 0) return toggleOttava(score, ids, type)
         var done = false
         val out = score.copy(parts = score.parts.map { p -> p.copy(staves = p.staves.map { st ->
             val evs = st.bars.flatMap { b -> b.voices.firstOrNull { v -> v.any { it.id in ids } }.orEmpty() }
@@ -279,7 +354,7 @@ class Edits(private val newId: () -> Long) {
                 done = true
                 val sp = Span(type, evs.first().id, evs.last().id)
                 st.copy(spans = if (sp in st.spans) st.spans - sp
-                else st.spans.filterNot { type != SpanType.SLUR && it.type != SpanType.SLUR && it.start == sp.start } + sp)
+                else st.spans.filterNot { type.wedge && it.type.wedge && it.start == sp.start } + sp)
             }
         }) })
         if (!done) throw EditException("Selecione pelo menos duas notas da mesma pauta")
@@ -365,7 +440,7 @@ class Edits(private val newId: () -> Long) {
             ms[0] = Measure(old[0].time, old[0].key, old[0].bpm, old[0].tempoText)
             ms[n] = old[0].copy(time = null, key = null, bpm = null, tempoText = null)
         }
-        return score.copy(measures = ms, parts = score.parts.map { p -> p.copy(staves = p.staves.map { st ->
+        return score.copy(measures = ms, drawings = score.drawings.map { if (it.measure >= at) it.copy(measure = it.measure + n) else it }, parts = score.parts.map { p -> p.copy(staves = p.staves.map { st ->
             st.copy(bars = st.bars.toMutableList().apply { addAll(at, List(n) { Bar() }) })
         }) })
     }
@@ -381,7 +456,7 @@ class Edits(private val newId: () -> Long) {
             ms[to + 1] = ms[to + 1].let { it.copy(time = it.time ?: t, key = it.key ?: k, bpm = it.bpm ?: b) }
         } else ms[from - 1] = ms[from - 1].copy(barline = ms[to].barline)
         ms.subList(from, to + 1).clear()
-        return cleanSpans(score.copy(measures = ms, parts = score.parts.map { p -> p.copy(staves = p.staves.map { st ->
+        return cleanSpans(score.copy(measures = ms, drawings = score.drawings.filter { it.measure !in from..to }.map { if (it.measure > to) it.copy(measure = it.measure - (to - from + 1)) else it }, parts = score.parts.map { p -> p.copy(staves = p.staves.map { st ->
             val clef = st.bars.subList(from, to + 1).mapNotNull { it.changes.lastOrNull()?.clef ?: it.clef }.lastOrNull()
             val bars = st.bars.toMutableList().apply { subList(from, to + 1).clear() }
             if (clef != null && from < bars.size && bars[from].clef == null) bars[from] = bars[from].copy(clef = clef)
@@ -477,7 +552,7 @@ class Edits(private val newId: () -> Long) {
                     durs.forEachIndexed { i, d ->
                         val last = i == durs.lastIndex && here == left
                         out[m] += Event(id, d, e.notes.map { it.copy(tie = if (last) it.tie else true) },
-                            if (first) e.articulations else emptySet(), if (first) e.dynamic else null, if (first) e.text else null)
+                            if (first) e.articulations else emptySet(), if (first) e.dynamic else null, if (first) e.text else null, if (first) e.graces else emptyList(), if (first) e.lyrics else emptyList())
                         id = newId(); first = false
                     }
                     left -= here; used += here

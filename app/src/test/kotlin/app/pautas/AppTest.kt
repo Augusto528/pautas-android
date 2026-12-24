@@ -116,6 +116,24 @@ class AppTest {
         rub(1); until(20000) { clef().bars[0].changes.isEmpty() }; assertEquals(Clef(Sign.C, 1), clef().clef)
         rub(0); until(20000) { clef().clef == Clef.TREBLE }
         assertEquals(listOf(67, 69, 72), saved().bar(0, 0, 0).voices[0].map { it.notes.single().pitch.midi }); shot("5-clave-apagada")
+        // seleciona a primeira nota: letra e linha de oitava; depois apoggiatura e anotação
+        fun first() = saved().bar(0, 0, 0).voices[0][0]
+        fun at(px: Float, py: Float) = (view.width / 124f).let { k -> listOf((px + 2) * k to (py + 2) * k).let { it + it } }
+        fun pos() = Engraver(saved()).layout().events.getValue(first().id)
+        rule.onNodeWithContentDescription("Selecionar").performClick(); rule.waitForIdle()
+        stylus(view, pos().let { at(it.x + .6f, it.heads[0].y) }); rule.waitForIdle()
+        rule.onNodeWithText("Letra").performClick(); rule.onNode(hasSetTextAction()).performTextInput("Lá-ri um dois"); shot("5-letra")
+        rule.onNodeWithText("Salvar").performClick(); rule.onNodeWithText("Faltam notas para 1 sílaba(s) no fim da letra").assertExists()
+        rule.onNode(hasSetTextAction()).performTextReplacement("Lá-ri rá"); rule.onNodeWithText("Salvar").performClick()
+        until(20000) { saved().bar(0, 0, 0).voices[0].map { it.lyrics } == listOf(listOf("Lá-"), listOf("ri"), listOf("rá")) }
+        rule.onNodeWithContentDescription("Oitavas").performClick(); rule.onNodeWithText("Linha 8va: soa uma oitava acima").performClick()
+        until(20000) { first().notes.single().pitch.midi == 79 }
+        rule.onNodeWithContentDescription("Inserir notas").performClick(); rule.onNodeWithContentDescription("Apoggiatura").performClick(); rule.waitForIdle()
+        stylus(view, pos().let { at(it.x - .5f, it.heads[0].y - .5f) })
+        until(20000) { first().graces.map { it.midi } == listOf(81) }
+        rule.onNodeWithContentDescription("Anotar à mão").performClick(); rule.waitForIdle()
+        for (d in 0..1) pen(view, (0..30).map { i -> x + i * .5f to y - 5 - d * 2 + sin(i * .6f) })      // dois traços seguidos
+        until(20000) { saved().drawings.map { it.measure } == listOf(0, 0) }; until(20000) { true }; shot("5-anotada")
         rule.onNodeWithContentDescription("Mais opções").performClick(); rule.onNodeWithText("Instrumentos e volumes").performClick(); shot("5-partes")
         rule.onNodeWithText("Fechar").performClick()
         rule.onNodeWithContentDescription("Voltar").performClick()

@@ -23,13 +23,14 @@ class EraseTest {
             if (k is Mark.Bar) assertNotEquals(s.measures[k.measure], out.measures[k.measure])
             else if (k is Mark.Key) assertNotEquals(s.keys[k.measure], out.keys[k.measure])     // instrumento transpositor mantém a sua, escrita
             else if (k is Mark.Whole) assertTrue(ed.find(out, k.id)?.let { out.event(it).isRest } ?: true)      // a nota vira pausa
-            else if (k !is Mark.Time && k !is Mark.ClefAt && !(k is Mark.Dot && s.event(ed.find(s, k.id)!!).dur.dots > 1) && k !is Mark.Flag) if (k in now) bad += "$k continua"
+            else if (k !is Mark.Time && k !is Mark.ClefAt && !(k is Mark.Dot && s.event(ed.find(s, k.id)!!).dur.dots > 1) && k !is Mark.Flag && !(k is Mark.Grace && s.event(ed.find(s, k.id)!!).graces.size > 1)) if (k in now) bad += "$k continua"
             if (k is Mark.Time || out.measures.size < s.measures.size) continue      // a barra do fim tira o último compasso, vazio
             val lost = (all - now - k).filter { l -> when {
                 l is Mark.ClefAt && l.tick == 0 && l.measure > 0 && s.bar(l.part, l.staff, l.measure).clef == null || l is Mark.Key && s.measures[l.measure].key == null -> false  // repetidos no começo da linha
                 l is Mark.Flag -> false                                     // o grupo muda de composição
-                k is Mark.OfEvent && l is Mark.OfEvent && l.id == k.id -> k is Mark.Accidental || k is Mark.Dot || k is Mark.Art || k is Mark.Dyn || k is Mark.Tie || k is Mark.Words
+                k is Mark.OfEvent && l is Mark.OfEvent && l.id == k.id -> k is Mark.Accidental || k is Mark.Dot || k is Mark.Art || k is Mark.Dyn || k is Mark.Tie || k is Mark.Words || k is Mark.Lyric || k is Mark.Grace && l !is Mark.Grace && l !is Mark.Accidental
                 (k is Mark.Whole || k is Mark.Head) && l is Mark.Line -> false
+                k is Mark.Line && k.span.type.octave != 0 -> l !is Mark.Head && l !is Mark.Accidental && l !is Mark.Tie       // as notas mudam de altura
                 k is Mark.Group || k is Mark.Key -> l !is Mark.Accidental && l !is Mark.Group && l !is Mark.Key
                 k is Mark.Flag || k is Mark.Dot -> l !is Mark.Whole          // pausas cedem lugar
                 else -> true
@@ -37,7 +38,7 @@ class EraseTest {
             if (lost.isNotEmpty()) bad += "$k levou $lost"
         }
         assertEquals(emptyList(), bad)
-        for (n in listOf("Head", "Whole", "Accidental", "Dot", "Art", "Dyn", "Tie", "Group", "Line", "ClefAt", "Key", "Time", "Bar", "Repeat", "Words")) assertTrue((kinds[n] ?: 0) > 0, "faltou $n em $kinds")
+        for (n in listOf("Head", "Whole", "Accidental", "Dot", "Art", "Dyn", "Tie", "Group", "Line", "ClefAt", "Key", "Time", "Bar", "Repeat", "Words", "Grace", "Lyric", "Drawn")) assertTrue((kinds[n] ?: 0) > 0, "faltou $n em $kinds")
     }
 
     /** O toque no meio de cada símbolo acerta esse símbolo. */

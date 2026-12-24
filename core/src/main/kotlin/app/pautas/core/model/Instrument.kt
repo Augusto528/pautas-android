@@ -14,6 +14,8 @@ class Instrument(
     val clefs: List<Clef>, val low: Int, val high: Int, val semis: Int = 0, val steps: Int = 0,
 ) {
     val drums get() = clefs[0] == Clef.PERCUSSION
+    /** Muda de nota, e não só de oitava. */
+    val transposing get() = !drums && semis % 12 != 0
 
     /** Armadura escrita para a armadura real [key]. */
     fun writtenKey(key: Int) = if (drums) 0 else writtenKey(key, semis)

@@ -47,6 +47,10 @@ fun sample(ids: Ids = Ids()): Score {
     s = s.copy(parts = s.parts) // tercina no compasso 4 do clarinete
     trip.forEachIndexed { i, e -> s = ed.insert(s, Loc(1, 0, 3, 0, i), e) }
     s = ed.toggleTuplet(s, trip.map { it.id }.toSet(), 3, 2)
+    s = ed.toggleGrace(s, id(0, 0, 0, 0), Pitch(2, 5, -1)); s = ed.toggleGrace(s, id(2, 0, 0, 1), Pitch(0, 5)); s = ed.toggleGrace(s, id(2, 0, 0, 1), Pitch(1, 5, 1))
+    s = ed.setLyrics(s, id(1, 0, 0, 0), 0, "Can-ta _ co-ra-ção"); s = ed.setLyrics(s, id(1, 0, 0, 0), 1, "Vem * ver")
+    s = ed.toggleSpan(s, setOf(id(0, 0, 3, 0), id(0, 0, 4, 0)), SpanType.OTTAVA_UP)
+    s = ed.draw(s, 3, 0, 2, listOf(1f, 3f, 5f), listOf(6f, 7f, 6f))
     s = ed.setKey(s, 5, 2)
     s = ed.setTime(s, 6, TimeSig(6, 8))
     s = ed.setClef(s, 3, 0, 4, Clef.TENOR)

@@ -56,6 +56,20 @@ fun TextPrompt(title: String, value: String, hint: String, onClose: () -> Unit, 
     Panel(title, onClose, "Salvar", { onOk(t) }, true) { OutlinedTextField(t, { t = it }, Modifier.fillMaxWidth(), placeholder = { Text(hint) }, singleLine = true) }
 }
 
+/** Letra a partir da nota [id], uma estrofe por vez; o que muda numa estrofe é gravado ao passar para outra. */
+@Composable
+fun LyricsDialog(m: EditorModel, s: Score, id: Long, onClose: () -> Unit) {
+    var verse by remember { mutableIntStateOf(0) }
+    var t by remember { mutableStateOf(m.edits.lyrics(s, id, 0)) }
+    var error by remember { mutableStateOf<String?>(null) }
+    fun save(): Boolean { if (t.trim() != m.edits.lyrics(m.score!!, id, verse)) error = m.lyrics(id, verse, t); return error == null }
+    Panel("Letra a partir da nota escolhida", onClose, "Salvar", { if (save()) onClose() }, true) {
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { for (v in 0..3) FilterChip(v == verse, { if (save()) { verse = v; t = m.edits.lyrics(m.score!!, id, v) } }, { Text("${v + 1}ª estrofe") }) }
+        OutlinedTextField(t, { t = it; error = null }, Modifier.fillMaxWidth(), label = { Text("Letra") }, placeholder = { Text("Can-ta _ co-ra-ção") }, isError = error != null, supportingText = error?.let { { Text(it) } }, minLines = 3)
+        Text("Cada sílaba vai para uma nota. Separe palavras com espaço e sílabas com hífen. Use _ para prolongar a sílaba na nota seguinte e * para pular uma nota.", style = MaterialTheme.typography.bodySmall)
+    }
+}
+
 @Composable
 private fun <T> Choice(label: String, value: T, options: List<Pair<T, String>>, modifier: Modifier = Modifier, onPick: (T) -> Unit) {
     var open by remember { mutableStateOf(false) }

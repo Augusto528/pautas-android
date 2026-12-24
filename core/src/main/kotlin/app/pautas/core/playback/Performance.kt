@@ -95,7 +95,7 @@ class Performance(val notes: List<PlayNote>, val bars: List<PlayBar>, val tempos
             } } }
             fun abs(id: Long) = pos[id]?.let { starts[it.m] + it.t }
             class Ramp(val a: Int, val b: Int, val v0: Int, val v1: Int)
-            val ramps = st.spans.filter { it.type != SpanType.SLUR }.mapNotNull { s ->
+            val ramps = st.spans.filter { it.type.wedge }.mapNotNull { s ->
                 val a = abs(s.start) ?: return@mapNotNull null; val b = abs(s.end) ?: return@mapNotNull null
                 val v0 = marks.headMap(a + 1).values.lastOrNull() ?: 76
                 val target = marks.tailMap(a + 1).entries.firstOrNull { it.key <= b + TPQ }?.value
@@ -130,18 +130,21 @@ class Performance(val notes: List<PlayNote>, val bars: List<PlayBar>, val tempos
                         }
                         val vl = (vel(w) + (if (Articulation.ACCENT in a) 18 else 0) + (if (Articulation.MARCATO in a) 26 else 0)).coerceIn(1, 127)
                         val next = HashMap<Int, PlayNote>()
+                        // apoggiaturas: antes do tempo; no começo da música, atrasam a nota
+                        val gl = minOf(TPQ / 8, e.ticks / 8); val gs = if (e.graces.isEmpty() || s >= gl * e.graces.size) s else s + gl * e.graces.size
+                        e.graces.forEachIndexed { i, g -> val a0 = gs - gl * (e.graces.size - i); out += PlayNote(p, score.sounding(part, g).coerceIn(0, 127), (vl * .85).toInt().coerceAtLeast(1), a0, a0 + gl) }
                         for (n in e.notes) {
-                            val k = part.inst.sounding(n.pitch).coerceIn(0, 127)
+                            val k = score.sounding(part, n.pitch).coerceIn(0, 127)
                             val held = open.remove(k)?.takeIf { it.end == s }
                             val cut = if (n.tie) end else s + (e.ticks * gate).toInt()
                             if (Articulation.TRILL in a && !part.inst.drums) {
                                 val d = n.pitch.diatonic + 1
-                                val up = part.inst.sounding(Pitch.ofDiatonic(d, keyAlter(d.mod(7), key)))
+                                val up = score.sounding(part, Pitch.ofDiatonic(d, keyAlter(d.mod(7), key)))
                                 val step = TPQ / 8
                                 for (q in 0 until e.ticks / step) out += PlayNote(p, if (q % 2 == 0) k else up, vl, s + q * step, s + (q + 1) * step)
                                 continue
                             }
-                            val pn = PlayNote(p, k, held?.velocity ?: vl, held?.start ?: s, cut)
+                            val pn = PlayNote(p, k, held?.velocity ?: vl, held?.start ?: gs, cut)
                             if (n.tie) next[k] = pn else out += pn
                         }
                         out += open.values      // ligadura sem continuação

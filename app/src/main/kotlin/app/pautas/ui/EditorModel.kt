@@ -32,7 +32,7 @@ import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
-enum class Tool(val label: String) { PEN("Escrever"), INSERT("Inserir notas"), SELECT("Selecionar"), ERASER("Borracha") }
+enum class Tool(val label: String) { PEN("Escrever"), INSERT("Inserir notas"), SELECT("Selecionar"), ERASER("Borracha"), ANNOTATE("Anotar à mão") }
 
 /** Partitura e gravação correspondente: a tela e o reconhecimento sempre usam o par. */
 class Doc(val score: Score, val layout: Layout, val only: Int?)
@@ -45,8 +45,8 @@ data class ClefSpot(val part: Int, val staff: Int, val measure: Int, val tick: I
 /** Traço em coordenadas da página [page]. */
 class PageStroke(val page: Int, val stroke: Stroke)
 
-/** Copiado entre partituras enquanto o app está aberto. */
-private var clipboard: Clip? = null
+/** Copiado entre partituras enquanto o app está aberto; o segundo valor diz se as alturas estão em som real. */
+private var clipboard: Pair<Clip, Boolean>? = null
 
 /** Estado e ações do editor de uma partitura. Tudo aqui roda na linha principal; trabalho pesado vai para Default/IO. */
 class EditorModel(context: Context, private val library: Library, val id: String) {
@@ -65,6 +65,7 @@ class EditorModel(context: Context, private val library: Library, val id: String
     var base by mutableStateOf(Base.QUARTER)
     var dotted by mutableStateOf(false)
     var restMode by mutableStateOf(false)
+    var graceMode by mutableStateOf(false)
     var alter by mutableStateOf<Int?>(null)
     var voice by mutableStateOf(0)
     var only by mutableStateOf<Int?>(null); private set
@@ -141,11 +142,14 @@ class EditorModel(context: Context, private val library: Library, val id: String
     fun span(t: SpanType) = selected { s -> edit { toggleSpan(it, s, t) } }
     fun tuplet(actual: Int, normal: Int) = selected { s -> edit { toggleTuplet(it, s, actual, normal) } }
     fun text(t: String) = selected { s -> val first = score!!.locate().first { it.second.id in s }.second.id; edit { setText(it, first, t) } }
+    /** Distribui a letra; devolve o motivo quando não dá. */
+    fun lyrics(id: Long, verse: Int, t: String): String? = try { val s = edits.setLyrics(score!!, id, verse, t); edit { s }; null } catch (e: EditException) { e.message }
     fun move(steps: Int, merge: Boolean = false) = selected { s -> edit(merge) { if (abs(steps) == 7) transpose(it, s, steps / 7 * 12) else moveSteps(it, s, steps) } }
     fun delete() = selected { s -> edit { delete(it, s) } }
-    fun copy() = selected { s -> clipboard = edits.copy(score!!, s); messages.trySend("Copiado") }
+    fun copy() = selected { s -> clipboard = edits.copy(score!!, s) to score!!.concert; messages.trySend("Copiado") }
     fun paste() {
-        val c = clipboard ?: return Unit.also { messages.trySend("Nada copiado ainda") }
+        val (c, concert) = clipboard ?: return Unit.also { messages.trySend("Nada copiado ainda") }
+        if (concert != score!!.concert) return Unit.also { messages.trySend("Copiado com o som real ${if (concert) "ligado" else "desligado"}. Copie de novo") }
         val at = spot ?: return Unit.also { messages.trySend("Toque no compasso onde quer colar") }
         val sel = selection.firstNotNullOfOrNull { i -> edits.find(score!!, i) }
         val l = sel?.let { it.copy(index = it.index + 1) } ?: Loc(at.part, at.staff, at.measure, voice, Int.MAX_VALUE)
@@ -202,11 +206,17 @@ class EditorModel(context: Context, private val library: Library, val id: String
         if (openClef(page, x, y)) return
         val at = spotAt(page, x, y) ?: return
         val (sys, sp) = d.layout.staffAt(page, y)!!
-        val top = d.layout.clefAt(sys, sp, x).top
+        val top = d.layout.topAt(sys, sp, x)
         val dia = top - ((y - sp.y) * 2).roundToInt()
         val l0 = Loc(at.part, at.staff, at.measure, voice, 0)
         val evs = d.score.voice(l0)
         fun ev(e: Event) = d.layout.events[e.id]
+        if (graceMode) {
+            val main = evs.filter { !it.isRest }.minByOrNull { abs((ev(it)?.x ?: 0f) + .6f - x) } ?: return Unit.also { messages.trySend("A apoggiatura precisa de uma nota neste compasso") }
+            val high = d.layout.topAt(sys, sp, ev(main)!!.x + .6f) - ((y - sp.y) * 2).roundToInt()       // a clave e a linha de oitava são as da nota
+            edit { toggleGrace(it, main.id, Pitch.ofDiatonic(high, alter ?: defaultAlter(it, l0.copy(index = evs.indexOf(main)), high))) }
+            alter = null; return
+        }
         val same = evs.firstOrNull { e -> !e.isRest && ev(e)?.let { abs(it.x + .6f - x) < .95f } == true }
         val l = l0.copy(index = same?.let { evs.indexOf(it) } ?: evs.count { e -> (ev(e)?.x ?: 0f) + .6f < x })
         val pitch = Pitch.ofDiatonic(dia, alter ?: edits.defaultAlter(d.score, l, dia))
@@ -214,6 +224,17 @@ class EditorModel(context: Context, private val library: Library, val id: String
         if (same != null && !restMode) edit { toggleNote(it, same.id, pitch) }
         else { val e = Event(newId(), Duration(base, if (dotted && base != Base.N64) 1 else 0), if (restMode) emptyList() else listOf(Note(pitch))); if (edit { insert(it, l, e) }) selection = setOf(e.id) }
         alter = null
+    }
+
+    /** Prende o traço ao compasso mais perto de onde ele começou. */
+    fun annotate(p: PageStroke): Boolean {
+        // a gravação pode estar um traço atrás: anotar não muda o lugar dos compassos
+        val d = doc ?: return false
+        val xs = p.stroke.xs; val ys = p.stroke.ys
+        val (sys, sp) = d.layout.staffAt(p.page, ys[0]) ?: return Unit.let { messages.trySend("Não há pauta nesta página para prender a anotação"); false }
+        val at = sys.measures.lastOrNull { it.x0 <= xs[0] } ?: sys.measures[0]
+        fun r(v: Float) = (v * 50).roundToInt() / 50f
+        return edit { draw(it, sp.part, sp.staff, at.index, xs.map { x -> r(x - at.x0) }, ys.map { y -> r(y - sp.y) }) }
     }
 
     // ---- tinta ----

@@ -55,11 +55,15 @@ class ScoreView(context: Context, private val model: EditorModel) : FrameLayout(
     private val predictor = try { MotionEventPredictor.newInstance(this) } catch (_: UnsupportedOperationException) { null }
     private val brush = Brush.createWithColorIntArgb(StockBrushes.pressurePen(), INK_BLUE, 2.6f * density, .1f)
 
+    private val noteBrush = Brush.createWithColorIntArgb(StockBrushes.marker(), PagePainter.NOTE, 2.2f * density, .1f)
+    /** Anotações já soltas, enquanto a nova gravação da página não chega. */
+    private val drying = ArrayList<PageStroke>()
+
     init { setWillNotDraw(false); isFocusable = true; contentDescription = "Partitura" }
 
     /** Chamado pela tela quando o estado observado muda. */
     fun update(d: Doc?) {
-        if (d !== doc) { doc = d; pictures.clear(); if (scale == 0f) fit() else clamp() }
+        if (d !== doc) { doc = d; pictures.clear(); if (d?.score === model.score) drying.clear(); if (scale == 0f) fit() else clamp() }
         invalidate()
     }
 
@@ -114,6 +118,7 @@ class ScoreView(context: Context, private val model: EditorModel) : FrameLayout(
             }
             if (erased.isNotEmpty()) painter.draw(c, p.prims.filter { it.mark in erased }, ACCENT)     // o que vai sair ao levantar a borracha
             for (s in model.pending) if (s.page == i) drawInk(c, s.stroke, INK_BLUE)
+            for (s in drying) if (s.page == i) drawInk(c, s.stroke, PagePainter.NOTE)
             for (s in model.rejected) if (s.page == i) drawInk(c, s.stroke, REJECT)
             overlay(c, i)
             head?.let { drawHead(c, d, i, it) }
@@ -262,11 +267,11 @@ class ScoreView(context: Context, private val model: EditorModel) : FrameLayout(
         }
         val p = Pt(e.getX(i), e.getY(i)); start = p; now = p; moved = 0; erased.clear(); dragging = null
         when (mode) {
-            Tool.PEN -> {
+            Tool.PEN, Tool.ANNOTATE -> {
                 requestUnbufferedDispatch(e)
                 xs.clear(); ys.clear(); xs += p.x; ys += p.y
-                model.penStart()
-                stroke = wet?.startStroke(e, penId, brush)
+                if (mode == Tool.PEN) model.penStart()
+                stroke = wet?.startStroke(e, penId, if (mode == Tool.PEN) brush else noteBrush)
             }
             Tool.SELECT -> dragging = model.hit(p.page, p.x, p.y)
             Tool.ERASER -> erase(p)
@@ -279,7 +284,7 @@ class ScoreView(context: Context, private val model: EditorModel) : FrameLayout(
         val a = start!!
         val p = Pt(e.getX(i), e.getY(i)); now = p
         when (mode) {
-            Tool.PEN -> {
+            Tool.PEN, Tool.ANNOTATE -> {
                 for (h in 0 until e.historySize) add(e.getHistoricalX(i, h), e.getHistoricalY(i, h))
                 add(e.getX(i), e.getY(i))
                 val pr = predictor?.predict()
@@ -315,6 +320,12 @@ class ScoreView(context: Context, private val model: EditorModel) : FrameLayout(
                 add(e.getX(i), e.getY(i))
                 stroke?.let { wet?.finishStroke(e, penId, it) }
                 model.penEnd(PageStroke(a.page, Stroke(xs.toFloatArray(), ys.toFloatArray())))
+            }
+            Tool.ANNOTATE -> {
+                add(e.getX(i), e.getY(i))
+                stroke?.let { wet?.finishStroke(e, penId, it) }
+                val s = PageStroke(a.page, Stroke(xs.toFloatArray(), ys.toFloatArray()))
+                if (model.annotate(s)) drying += s
             }
             Tool.SELECT -> if (tap && moved == 0) model.tap(p.page, p.x, p.y) else if (dragging == null) model.selectRect(a.page, min(a.x, p.x), min(a.y, p.y), max(a.x, p.x), max(a.y, p.y))
             Tool.ERASER -> { if (tap && erased.isEmpty()) erase(p, .9f); eraseMarks() }
