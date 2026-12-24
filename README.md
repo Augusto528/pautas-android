@@ -19,7 +19,8 @@ Cada pull request compila, roda os testes locais e repete o roteiro num emulador
 
 ## Como usar
 
-- **Escrever:** caneta ligada (ícone de lápis), escreva na pauta e pare um instante. O que não foi entendido fica vermelho e pode ser reescrito ou limpo. Rabiscar por cima de uma nota a apaga. Sem caneta, ligue "Escrever com o dedo" no menu.
+- **Escrever:** caneta ligada (ícone de lápis), escreva na pauta e pare um instante. O que não foi entendido fica vermelho e pode ser reescrito ou limpo. Rabiscar por cima de um símbolo o apaga. Sem caneta, ligue "Escrever com o dedo" no menu.
+- **Apagar:** a borracha tira um símbolo de cada vez, sem levar os vizinhos: clave, armadura, fórmula, barra, acidente, ponto, ligadura, dinâmica, articulação ou uma nota só do acorde. A haste leva a figura toda. A bandeirola só sai se a nota mais longa couber no compasso.
 - **Navegar:** um dedo rola, dois dão zoom.
 - **Editar:** toque numa nota para selecionar, dois toques para o compasso inteiro; no modo Selecionar, arraste para mudar a altura ou marcar uma área. O botão da caneta também seleciona.
 - **Compasso:** toque num compasso e em "Compasso N" para clave, armadura, fórmula, repetições, andamento e inserir ou excluir.

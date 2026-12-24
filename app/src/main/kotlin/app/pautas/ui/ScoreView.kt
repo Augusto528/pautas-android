@@ -19,6 +19,7 @@ import androidx.ink.brush.Brush
 import androidx.ink.brush.StockBrushes
 import androidx.input.motionprediction.MotionEventPredictor
 import app.pautas.core.layout.Page
+import app.pautas.core.model.Mark
 import app.pautas.core.recognition.Stroke
 import kotlin.math.abs
 import kotlin.math.floor
@@ -111,6 +112,7 @@ class ScoreView(context: Context, private val model: EditorModel) : FrameLayout(
                 for (id in model.selection) d.layout.events[id]?.takeIf { it.page == i }?.let { e -> c.drawRoundRect(e.x - .5f, e.top - .5f, e.x + 1.7f, e.bottom + .5f, .5f, .5f, selPaint) }
                 painter.draw(c, p.prims.filter { it.ref in model.selection }, ACCENT)
             }
+            if (erased.isNotEmpty()) painter.draw(c, p.prims.filter { it.mark in erased }, ACCENT)     // o que vai sair ao levantar a borracha
             for (s in model.pending) if (s.page == i) drawInk(c, s.stroke, INK_BLUE)
             for (s in model.rejected) if (s.page == i) drawInk(c, s.stroke, REJECT)
             overlay(c, i)
@@ -161,7 +163,7 @@ class ScoreView(context: Context, private val model: EditorModel) : FrameLayout(
     private var now: Pt? = null
     private var dragging: Long? = null
     private var moved = 0
-    private val erased = HashSet<Long>()
+    private val erased = LinkedHashSet<Mark>()
     private val xs = ArrayList<Float>(); private val ys = ArrayList<Float>()
     private var lastPen = 0L
 
@@ -206,7 +208,7 @@ class ScoreView(context: Context, private val model: EditorModel) : FrameLayout(
         performClick()
         when (t) {
             Tool.INSERT -> model.insertAt(p.page, p.x, p.y)
-            Tool.ERASER -> model.hit(p.page, p.x, p.y)?.let { id -> model.edit { delete(it, setOf(id)) } } ?: model.eraseClef(p.page, p.x, p.y)
+            Tool.ERASER -> { erased.clear(); erase(p, .9f); eraseMarks() }
             else -> model.tap(p.page, p.x, p.y)
         }
     }
@@ -315,14 +317,17 @@ class ScoreView(context: Context, private val model: EditorModel) : FrameLayout(
                 model.penEnd(PageStroke(a.page, Stroke(xs.toFloatArray(), ys.toFloatArray())))
             }
             Tool.SELECT -> if (tap && moved == 0) model.tap(p.page, p.x, p.y) else if (dragging == null) model.selectRect(a.page, min(a.x, p.x), min(a.y, p.y), max(a.x, p.x), max(a.y, p.y))
-            Tool.ERASER -> if (erased.isNotEmpty()) erased.toSet().let { ids -> model.edit { delete(it, ids) } }
+            Tool.ERASER -> { if (tap && erased.isEmpty()) erase(p, .9f); eraseMarks() }
             Tool.INSERT -> model.insertAt(p.page, p.x, p.y)
         }
         end()
     }
 
-    private fun erase(p: Pt) {
-        model.hit(p.page, p.x, p.y, .8f)?.let { erased += it } ?: model.eraseClef(p.page, p.x, p.y)
+    private fun eraseMarks() { if (erased.isNotEmpty()) model.erase(erased.toSet()); erased.clear(); invalidate() }
+
+    /** [reach] menor ao arrastar, para não levar o vizinho. */
+    private fun erase(p: Pt, reach: Float = .4f) {
+        model.markAt(p.page, p.x, p.y, reach)?.let { erased += it }
         fun near(s: PageStroke) = s.page == p.page && s.stroke.xs.indices.any { abs(s.stroke.xs[it] - p.x) < .8f && abs(s.stroke.ys[it] - p.y) < .8f }
         model.rejected.removeAll(::near); model.pending.removeAll(::near)
     }

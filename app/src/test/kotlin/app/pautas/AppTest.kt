@@ -11,6 +11,7 @@ import android.view.ViewGroup
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import app.pautas.core.io.Library
+import app.pautas.core.layout.Engraver
 import app.pautas.core.model.*
 import app.pautas.core.recognition.HandStore
 import app.pautas.core.recognition.SymbolNet
@@ -109,6 +110,12 @@ class AppTest {
         until(20000) { clef().bars[0].changes == listOf(ClefChange(2 * TPQ, Clef.BASS)) }
         assertEquals(listOf(67, 69, 72), saved().bar(0, 0, 0).voices[0].map { it.notes.single().pitch.midi })
         rule.onNodeWithText("Fechar").performClick(); shot("5-clave-na-partitura")
+        // a borracha tira só a clave do meio e, depois, devolve a primeira à do instrumento
+        rule.onNodeWithContentDescription("Borracha").performClick()
+        fun rub(i: Int) { val c = Engraver(saved()).layout().clefs.filter { it.part == 0 && it.staff == 0 }[i]; (view.width / 124f).let { k -> val at = (c.x + 1f + 2) * k to (c.staffY + 5 - c.clef.line + 2) * k; stylus(view, listOf(at, at)) } }
+        rub(1); until(20000) { clef().bars[0].changes.isEmpty() }; assertEquals(Clef(Sign.C, 1), clef().clef)
+        rub(0); until(20000) { clef().clef == Clef.TREBLE }
+        assertEquals(listOf(67, 69, 72), saved().bar(0, 0, 0).voices[0].map { it.notes.single().pitch.midi }); shot("5-clave-apagada")
         rule.onNodeWithContentDescription("Mais opções").performClick(); rule.onNodeWithText("Instrumentos e volumes").performClick(); shot("5-partes")
         rule.onNodeWithText("Fechar").performClick()
         rule.onNodeWithContentDescription("Voltar").performClick()

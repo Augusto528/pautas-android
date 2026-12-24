@@ -154,8 +154,7 @@ class EditorModel(context: Context, private val library: Library, val id: String
 
     // ---- toque na partitura (coordenadas da página) ----
 
-    /** [reach]: até que distância do centro da figura vale; a borracha usa menos, para não levar a vizinha. */
-    fun hit(page: Int, x: Float, y: Float, reach: Float = 1.25f): Long? = doc?.layout?.events?.values?.filter { it.page == page && abs(x - it.x - .65f) < reach && y > it.top - .6f && y < it.bottom + .6f }
+    fun hit(page: Int, x: Float, y: Float): Long? = doc?.layout?.events?.values?.filter { it.page == page && abs(x - it.x - .65f) < 1.25f && y > it.top - .6f && y < it.bottom + .6f }
         ?.minByOrNull { e -> abs(e.x + .6f - x) + (e.heads.minOfOrNull { abs(it.y - y) } ?: 0f) }?.id
 
     fun spotAt(page: Int, x: Float, y: Float): Spot? {
@@ -174,12 +173,10 @@ class EditorModel(context: Context, private val library: Library, val id: String
         return true
     }
 
-    /** Borracha: apaga a mudança de clave; a clave que só repete a vigente no começo do sistema fica. */
-    fun eraseClef(page: Int, x: Float, y: Float) {
-        val c = doc?.layout?.clefHit(page, x, y) ?: return
-        val b = score?.parts?.getOrNull(c.part)?.staves?.getOrNull(c.staff)?.bars?.getOrNull(c.measure) ?: return
-        if (if (c.tick > 0) b.changes.any { it.tick == c.tick && it.clef == c.clef } else c.measure > 0 && b.clef == c.clef) edit { removeClef(it, c.part, c.staff, c.measure, c.tick) }
-    }
+    /** Símbolo que a borracha apaga no ponto; [reach]: a que distância dele ainda vale. */
+    fun markAt(page: Int, x: Float, y: Float, reach: Float): Mark? = doc?.takeIf { it.score === score }?.layout?.markAt(page, x, y, reach)
+
+    fun erase(marks: Set<Mark>) { edit { erase(it, marks) } }
 
     fun tap(page: Int, x: Float, y: Float) {
         if (openClef(page, x, y)) return

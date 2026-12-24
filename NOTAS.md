@@ -1,3 +1,3 @@
-Claves em qualquer lugar do compasso, escritas à mão ou pela tela da clave. Toque numa clave para trocar o sinal, a linha da nota de referência, a oitava e o lugar.
-Armaduras novas também podem ser escritas à mão, no meio da partitura.
-Área nova "Treinar com minha letra", na biblioteca: copie as figuras e o app se ajusta à sua escrita, no próprio tablet.
+A borracha apaga cada símbolo sozinho: clave, armadura, fórmula, barra dupla e final, acidente, ponto, ligadura, dinâmica, articulação, bandeirola e uma nota só do acorde.
+Rabiscar por cima com a caneta também apaga esses símbolos.
+Duas linhas juntas viram barra dupla; no último compasso, ou com a linha grossa preenchida, barra final.

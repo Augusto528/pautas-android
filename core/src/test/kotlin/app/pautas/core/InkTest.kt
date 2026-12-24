@@ -147,4 +147,25 @@ class InkTest {
         write(sharp(b, 1f), sharp(b + 1.9f, 2.5f))          // fá e dó na clave de fá
         assertEquals(listOf(0, 2, 2), s.keys.take(3))
     }
+
+    /** O que a caneta escreve, um rabisco por cima apaga, um de cada vez. */
+    @Test fun `rabisco apaga clave, acidente, barra dupla e barra final sozinhos`() {
+        fun zig(x0: Float, y0: Float, x1: Float, y1: Float) = listOf(path(*Array(9) { (if (it % 2 == 0) x0 else x1) to y0 + (y1 - y0) * it / 8 }))
+        fun over(k: Mark) = l.pages[0].prims.filter { it.mark == k }.map { box(it) }.let { b ->
+            val x = (b.minOf { it[0] } + b.maxOf { it[2] }) / 2; val top = maxOf(b.minOf { it[1] }, y); write(zig(x - 1.3f, top - .2f, x + 1.3f, minOf(b.maxOf { it[3] }, y + 4.5f))) }
+        s = s.fill(0, 0, listOf("a4:q b4:q c5:h", "a4:h"), ids); s = ed.setAlter(s, setOf(s.bar(0, 0, 0).voices[0][1].id), -1)
+        s = ed.setClef(s, 0, 0, 1, Clef.BASS); l = Engraver(s).layout()
+        val b = s.bar(0, 0, 0).voices[0][1].id
+        assertEquals(listOf("Scratch"), over(Mark.ClefAt(0, 0, 1, 0)).labels); assertNull(s.bar(0, 0, 1).clef); assertEquals("a4:QUARTER bb4:QUARTER c5:HALF", show(0)); assertEquals("a4:HALF", show(1))
+        over(Mark.Accidental(b, 34)); assertEquals("a4:QUARTER b4:QUARTER c5:HALF", show(0))
+        fun bar(m: Int, vararg dx: Float) = l.systems[0].measures[m].x1.let { x -> write(dx.map { path(x - it to y, x - it to y + 4) }) }
+        bar(1, 1.2f, .5f).let { assertEquals(Barline.DOUBLE, s.measures[1].barline, it.labels.toString()) }
+        over(Mark.Bar(1)); assertEquals(Barline.NORMAL, s.measures[1].barline)
+        bar(1, .5f); assertEquals(Barline.DOUBLE, s.measures[1].barline); bar(1, .3f); assertEquals(Barline.FINAL, s.measures[1].barline)
+        over(Mark.Bar(1)); assertEquals(Barline.NORMAL, s.measures[1].barline); assertEquals(3, s.measures.size)
+        over(Mark.Bar(2)); assertEquals(Barline.NORMAL, s.measures[2].barline)
+        bar(2, 1.2f, .5f).let { assertEquals(Barline.FINAL, s.measures[2].barline, it.labels.toString()) }
+        assertEquals(3, s.measures.size); assertEquals("a4:QUARTER b4:QUARTER c5:HALF", show(0))
+        assertNotNull(over(Mark.ClefAt(0, 0, 0, 0)).message)
+    }
 }
