@@ -59,6 +59,11 @@ fun TrainingScreen(store: HandStore, onBack: () -> Unit) {
         (context.contentResolver.openOutputStream(uri, "wt") ?: throw IOException("O destino não aceita gravação")).use { it.write(Samples.encode(store.samples()).toByteArray()) }
     } }
 
+    val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> if (uri != null) { var n = 0; work({ notice = if (n == 0) "Todas as amostras desse arquivo já estavam aqui." else (if (n == 1) "Uma amostra nova entrou." else "$n amostras novas entraram.") + " Toque em Ajustar o reconhecimento para o app usá-las." }) {
+        val text = (context.contentResolver.openInputStream(uri) ?: throw IOException("Não foi possível ler o arquivo")).use { it.readBytes().decodeToString() }
+        n = store.merge(try { Samples.decode(text) } catch (e: IllegalArgumentException) { throw IOException("Este não é um arquivo de amostras do Pautas", e) })
+    } } }
+
     fun adjust() { scope.launch {
         progress = 0f
         try {
@@ -71,6 +76,8 @@ fun TrainingScreen(store: HandStore, onBack: () -> Unit) {
     } }
 
     val all = Exercise.all; val count = remember(samples) { samples.orEmpty().groupingBy { it.exercicio }.eachCount() }
+    // cifras corrigidas no editor ficam guardadas, mas o ajuste ainda só alcança figuras e sinais
+    val useful = remember(samples) { samples.orEmpty().count { it.simbolo in SymbolNet.CLASSES || it.simbolo == null && it.esperado.isNotEmpty() } }
     val current = all.firstOrNull { it.id == at }
     if (current != null) {
         Practice(current, count[current.id] ?: 0, all.indexOf(current) + 1, all.size, { at = null }, { at = all.getOrNull(all.indexOf(current) + 1)?.id }, { work { store.remove(current.id) } }) { ink ->
@@ -83,17 +90,18 @@ fun TrainingScreen(store: HandStore, onBack: () -> Unit) {
                 PaletteButton("Voltar", enabled = progress == null, icon = Icons.Back, onClick = onBack)
                 Text("Treinar com minha letra", style = MaterialTheme.typography.headlineMedium)
             }
-            Text("Copie cada figura do seu jeito de escrever. Depois o app se ajusta à sua letra. As amostras ficam só neste tablet, a menos que você as exporte.", color = MaterialTheme.colorScheme.onSurfaceVariant)
-            Row(Modifier.padding(vertical = 12.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
+            Text("Copie cada figura do seu jeito de escrever. Depois o app se ajusta à sua letra. O que você corrige no editor com \"Reconheci errado\" também entra aqui. As amostras ficam só neste tablet, a menos que você as exporte.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+            FlowRow(Modifier.padding(vertical = 12.dp), Arrangement.spacedBy(8.dp), itemVerticalAlignment = Alignment.CenterVertically) {
                 val total = samples?.size ?: 0; val idle = progress == null
                 Button({ at = (all.firstOrNull { it.id !in count } ?: all.minBy { count.getValue(it.id) }).id }, enabled = samples != null && idle) { Text(if (total == 0) "Começar" else "Continuar") }
-                FilledTonalButton(::adjust, enabled = total >= MIN && idle) { Text("Ajustar o reconhecimento") }
+                FilledTonalButton(::adjust, enabled = useful >= MIN && idle) { Text("Ajustar o reconhecimento") }
                 OutlinedButton({ save.launch("pautas-amostras.json") }, enabled = total > 0 && idle) { Text("Exportar amostras") }
+                OutlinedButton({ pick.launch(arrayOf("*/*")) }, enabled = samples != null && idle) { Text("Ler amostras de um arquivo") }
                 if (adjusted) TextButton({ work({ notice = "O app voltou ao reconhecimento original. Suas amostras continuam guardadas." }) { store.reset() } }, enabled = idle) { Text("Voltar ao original") }
                 if (total > 0) TextButton({ clearing = true }, enabled = idle) { Text("Apagar tudo", color = MaterialTheme.colorScheme.error) }
             }
             progress?.let { p -> LinearProgressIndicator({ p }, Modifier.fillMaxWidth()) }
-            Text(when { progress != null -> "Ajustando à sua letra..."; adjusted -> "Ajuste à sua letra em uso."; (samples?.size ?: 0) < MIN -> "Escreva pelo menos $MIN amostras para poder ajustar (${samples?.size ?: 0} até agora)."; else -> "Reconhecimento original em uso." },
+            Text(when { progress != null -> "Ajustando à sua letra..."; adjusted -> "Ajuste à sua letra em uso."; useful < MIN -> "Escreva pelo menos $MIN amostras para poder ajustar ($useful até agora)."; else -> "Reconhecimento original em uso." },
                 Modifier.padding(vertical = 4.dp), style = MaterialTheme.typography.bodySmall)
             LazyVerticalGrid(GridCells.Adaptive(220.dp), contentPadding = PaddingValues(vertical = 12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 for ((section, l) in all.groupBy { it.section }) {

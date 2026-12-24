@@ -15,8 +15,11 @@ import app.pautas.core.io.Library
 import app.pautas.core.layout.Engraver
 import app.pautas.core.layout.Layout
 import app.pautas.core.model.*
+import app.pautas.core.recognition.Fix
 import app.pautas.core.recognition.HandStore
 import app.pautas.core.recognition.InkInterpreter
+import app.pautas.core.recognition.Reading
+import app.pautas.core.recognition.Samples
 import app.pautas.core.recognition.Stroke
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -84,6 +87,9 @@ class EditorModel(context: Context, private val library: Library, val id: String
     var playing by mutableStateOf(false); private set
     var speed by mutableStateOf(1.0); private set
     var metronome by mutableStateOf(false); private set
+    var countIn by mutableStateOf(false)
+    var chordSound by mutableStateOf(true); private set
+    var loop by mutableStateOf(false); private set
 
     fun close() { player.pause(); flush(); scope.cancel() }
 
@@ -260,7 +266,8 @@ class EditorModel(context: Context, private val library: Library, val id: String
     val rejected = mutableStateListOf<PageStroke>()
     var penDown = false; private set
     private var inkJob: Job? = null
-    private val interpreter by lazy { HandStore(File(context.filesDir, "letra")).current().let { (net, hand) -> InkInterpreter(edits, newId, net, hand) } }
+    private val hand = HandStore(File(context.filesDir, "letra"))
+    private val interpreter by lazy { hand.current().let { (net, hand) -> InkInterpreter(edits, newId, net, hand) } }
 
     /** Última vez que a caneta se mexeu perto da tela sem encostar; 0 se foi embora. */
     private var hoverAt = 0L
@@ -291,8 +298,38 @@ class EditorModel(context: Context, private val library: Library, val id: String
             pending.removeAll(fresh.toSet()); rejected.clear(); r.rejected.mapTo(rejected) { batch[it] }
             interpreter.accept(r)
             if (r.score !== d.score) edit { r.score }
+            lastInk = LastInk(d, page, batch, voice, r.groups, r.rejected, emptyList(), score!!)
             r.message?.let { messages.trySend(it) }
             if (pending.isNotEmpty()) schedule()
+        }
+    }
+
+    /** A última escrita reconhecida, para poder ser corrigida enquanto nada mais mudou. */
+    class LastInk(val before: Doc, val page: Int, val strokes: List<PageStroke>, val voice: Int, val groups: List<List<Int>>, val rejected: List<Int>, val fixes: List<Fix>, val after: Score) {
+        /** Y da linha de cima da pauta em que está a tinta [s]. */
+        fun top(s: Collection<Int>) = before.layout.staffAt(page, s.map { strokes[it].stroke }.let { l -> (l.minOf { it.y0 } + l.maxOf { it.y1 }) / 2 })!!.second.y
+    }
+    private var lastInk by mutableStateOf<LastInk?>(null)
+    val fixable get() = lastInk?.takeIf { it.after === score && pending.isEmpty() }
+    var fixing by mutableStateOf(false)
+
+    /** Os traços [which] da última escrita eram [what]: troca a leitura, num só passo de desfazer, e guarda a amostra. */
+    fun fix(which: Set<Int>, what: Reading, dots: Int, text: String?) {
+        val l = fixable ?: return; val s = which.sorted()
+        val fixes = l.fixes.filter { f -> f.strokes.none { it in which } } + Fix(s, what.kind, what.base, dots, text)
+        scope.launch {
+            interpreter.back()
+            val r = withContext(Dispatchers.Default) { interpreter.apply(l.before.score, l.before.layout, l.page, l.strokes.map { it.stroke }, l.voice, fixes) }
+            if (l.after !== score) return@launch
+            interpreter.accept(r)
+            val old = l.before.score
+            if (r.score === old) { if (l.after !== old) { undoStack.removeLastOrNull(); redoStack.clear(); set(old) } } else edit(merge = l.after !== old) { r.score }
+            rejected.clear(); r.rejected.mapTo(rejected) { l.strokes[it] }
+            lastInk = LastInk(l.before, l.page, l.strokes, l.voice, r.groups, r.rejected, fixes, score!!)
+            val fresh = Samples.of(what, dots, text, s.map { l.strokes[it].stroke }, l.top(s), interpreter.hand, java.time.LocalDate.now().toString())
+            val kept = withContext(Dispatchers.IO) { runCatching { hand.add(fresh) }.onFailure { Log.e("Pautas", "guardar amostra", it) }.isSuccess }
+            messages.trySend(if (s.any { it in r.rejected }) "Não coube aqui (${r.message ?: "sem lugar na pauta"})" + if (kept) ", mas a amostra foi guardada" else ""
+                else if (kept) "Corrigido. A amostra foi para Treinar com minha letra" else "Corrigido, mas não consegui guardar a amostra")
         }
     }
 
@@ -306,9 +343,22 @@ class EditorModel(context: Context, private val library: Library, val id: String
         val from = spot?.measure
         playing = true
         val resume = resumeAt?.takeIf { from == null }
-        player.play(s) { perf -> resume ?: from?.let { m -> perf.bars.firstOrNull { it.measure == m }?.let { b -> perf.seconds(b.start) } } ?: 0.0 }
+        player.play(s, countIn) { perf -> (resume ?: from?.let { m -> perf.bars.firstOrNull { it.measure == m }?.let { b -> perf.seconds(b.start) } } ?: 0.0) to null }
         spot = null
     }
+
+    /** Do primeiro ao último compasso com algo selecionado, só uma vez ou, com [loop], até parar. */
+    fun playSelection() {
+        val s = score ?: return; val ms = s.locate().filter { it.second.id in selection }.map { it.first.measure }.toList(); if (ms.isEmpty()) return
+        player.pause(); playing = true
+        player.play(s, countIn) { perf ->
+            val a = perf.bars.indexOfFirst { it.measure == ms.min() }.coerceAtLeast(0)
+            val b = (a until perf.bars.size).firstOrNull { perf.bars[it].measure == ms.max() } ?: perf.bars.lastIndex
+            perf.seconds(perf.bars[a].start) to perf.seconds(perf.bars[b].let { it.start + it.length })
+        }
+    }
+    fun toggleChords() { chordSound = !chordSound; player.chords = chordSound }
+    fun toggleLoop() { loop = !loop; player.loop = loop }
 
     private val resumeAt get() = player.position.takeIf { it > 0 && player.performance?.let { p -> it < p.seconds(p.length) - .05 } == true }
     fun rewind() { val was = playing; player.pause(); playing = false; spot = Spot(0, 0, 0); if (was) play() }

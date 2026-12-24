@@ -23,13 +23,18 @@ Cada pull request compila, roda os testes locais e repete o roteiro num emulador
 - **Apagar:** a borracha tira um símbolo de cada vez, sem levar os vizinhos: clave, cifra, armadura, fórmula, barra, acidente, ponto, ligadura, dinâmica, articulação ou uma nota só do acorde. A haste leva a figura toda. A bandeirola só sai se a nota mais longa couber no compasso.
 - **Navegar:** um dedo rola, dois dão zoom.
 - **Editar:** toque numa nota para selecionar, dois toques para o compasso inteiro; no modo Selecionar, arraste para mudar a altura ou marcar uma área. O botão da caneta também seleciona.
-- **Cifra:** escreva acima da pauta, com a caneta: letra de A a G, `#` ou `b`, sufixo (`m`, `7`, `m7`, `7M`, `6`, `9`, `4`, `5`, `11`, `13`, `°`, `+`…) e baixo depois de `/`. O sufixo pode vir depois, ao lado da letra. Toque numa cifra para corrigir ou mudar de lugar; o botão **Cifra** abre a mesma tela para digitar. Vai para o PDF, o MusicXML e a impressão, acompanha o som real e não toca na reprodução.
+- **Cifra:** escreva acima da pauta, com a caneta: letra de A a G, `#` ou `b`, sufixo (`m`, `7`, `m7`, `7M`, `6`, `9`, `4`, `5`, `11`, `13`, `°`, `+`…) e baixo depois de `/`. O sufixo pode vir depois, ao lado da letra. Toque numa cifra para corrigir ou mudar de lugar; o botão **Cifra** abre a mesma tela para digitar. Vai para o PDF, o MusicXML e a impressão, acompanha o som real e toca na reprodução com som de piano.
 - **Mais compassos:** o **+** depois da última barra acrescenta quatro; segure para escolher 1, 4, 8 ou 16.
 - **Letra:** selecione a nota onde ela começa e toque em **Letra**. Espaço separa palavras, hífen separa sílabas, `_` prolonga e `*` pula uma nota.
 - **Apoggiatura:** no modo Inserir notas, ligue a apoggiatura e toque na altura desejada, junto da nota. **Oitavas** sobe e desce notas ou põe a linha 8va/8vb, que muda o som e deixa as notas no lugar.
 - **Som real:** no menu, com instrumentos transpositores. As alturas passam a ser as que soam; o MusicXML e o PDF de uma parte só continuam saindo nas alturas escritas.
 - **Anotar à mão:** desenho livre em azul, preso ao compasso, que o reconhecimento ignora. A borracha tira um traço por vez.
-- **Compasso:** toque num compasso e em "Compasso N" para clave, armadura, fórmula, repetições, andamento e inserir ou excluir.
+- **Reconheci errado:** aparece depois de cada escrita, enquanto ela for a última mudança. Toque nos traços que saíram errados e diga o que eram: a leitura é trocada na hora, num só passo de desfazer, e o desenho vai para "Treinar com minha letra".
+- **Compasso:** toque num compasso e em "Compasso N" para clave, armadura, fórmula, repetições, casas, segno, coda, Fine, D.C. e D.S., andamento e inserir ou excluir. Depois de um salto nada se repete e só a última casa toca.
+- **Transpor a partitura:** no menu, de uma oitava abaixo a uma acima: notas, armaduras e cifras, menos a percussão.
+- **Tocar:** o botão com a porcentagem abre o andamento, a contagem de um compasso, o som das cifras e a repetição do trecho. Com notas selecionadas, o botão de tocar da barra de baixo toca só do primeiro ao último compasso delas.
+- **Compartilhar:** PDF, MusicXML, MIDI, áudio ou projeto direto para WhatsApp, e-mail e outros apps, ou salvo num arquivo.
+- **Levar para outro aparelho:** na biblioteca, "Levar tudo para outro aparelho" junta as partituras num `pautas-biblioteca.zip`, com um MusicXML por partitura. No outro aparelho, Android ou iPad, abra o arquivo com o Pautas ou use **Importar**: as partituras entram como novas, sem substituir nenhuma.
 
 ## Visual
 
@@ -47,7 +52,9 @@ A clave pode mudar em qualquer instante do compasso (`Bar.changes`) e vale para 
 
 Área separada, aberta pela biblioteca. A pessoa copia cada símbolo e alguns grupos (colcheias ligadas, acordes, pontos); as amostras ficam em `filesDir/letra/amostras.json` e só saem do tablet por **Exportar amostras**. **Ajustar o reconhecimento** treina no próprio aparelho a última camada da rede, puxada para os pesos de fábrica, e só adota o resultado se ele ler melhor amostras que ficaram fora do ajuste (validação em quatro partes). **Voltar ao original** desfaz.
 
-Medido com 20 pessoas fora do treino, símbolos sozinhos passaram de 93,9% para 97,3% com três amostras de cada; com duas de cada, compassos inteiros de 89,1% para 90,1%; figuras juntas sem mudança relevante (81,0% e 80,5%). As amostras de grupos servem para conferir o ajuste e para tirar exemplos de cabeças de nota.
+Medido com 20 pessoas fora do treino, símbolos sozinhos passaram de 93,9% para 97,3% com três amostras de cada; com duas de cada, compassos inteiros de 89,1% para 90,1%; figuras juntas sem mudança relevante (81,0% e 80,5%). **Ler amostras de um arquivo** junta amostras exportadas antes, neste ou em outro aparelho, sem repetir. As correções feitas no editor entram na mesma lista; as de cifra ficam guardadas, mas o ajuste ainda não as usa, porque só mexe na rede de figuras e sinais.
+
+As amostras de grupos servem para conferir o ajuste e para tirar exemplos de cabeças de nota.
 
 O formato exportado é o mesmo do app de iPad; `tools/recognizer/train.py` aceita uma pasta desses arquivos para um treino geral.
 
@@ -59,7 +66,10 @@ O formato exportado é o mesmo do app de iPad; `tools/recognizer/train.py` aceit
 - Claves e armaduras no meio da partitura, com escrita real de 20 pessoas fora do treino: clave de sol 98%, de dó 93%, de fá 88%; armaduras de dois a quatro acidentes, 87 a 88%. Um acidente sozinho continua sendo acidente: armadura de um só se escolhe pela tela do compasso.
 - Latência da caneta não medida num tablet de verdade.
 - Letra, apoggiaturas e linhas de oitava entram pela paleta, não pela caneta. Linhas de duas oitavas (15ma) e pausas de vários compassos ainda não existem.
-- Copiar e colar entre partituras exige que as duas estejam no mesmo modo de som real. Anotações à mão vão para a tela, o PDF e a impressão, mas não para o MusicXML.
+- Copiar e colar entre partituras exige que as duas estejam no mesmo modo de som real. Anotações à mão vão para a tela, o PDF e a impressão, mas não para o MusicXML, nem para outro aparelho.
+- Não há sincronização automática: as partituras vão de um aparelho a outro por arquivo, e mudanças feitas nos dois lados não se juntam.
+- As cifras saem no áudio, mas não no MIDI. Sem o 7 escrito, 9, 11 e 13 só acrescentam a nota ao acorde; `7+` é a sétima maior.
+- Segno, coda, Fine e saltos entram pela tela do compasso, não pela caneta.
 
 - Cifras: 92% saem inteiras certas (tônica 94%, letra sozinha 96%), medido em 2.000 cifras montadas com letras e acidentes reais de pessoas fora do treino, mas escritos em papel ou soltos, não como cifras num tablet. O erro mais comum é trocar 6 por b. Dos símbolos musicais escritos acima da pauta, 3,6% viram cifra, quase todos o C de compasso quaternário. Sufixos com parênteses, `sus`, `add` e `dim` só digitados. Copiar e colar notas não leva as cifras.
 
@@ -71,7 +81,7 @@ O formato exportado é o mesmo do app de iPad; `tools/recognizer/train.py` aceit
 | `core/edit` | Operações de edição puras; desfazer é uma pilha de partituras |
 | `core/layout` | Gravação musical: transforma a partitura em páginas de primitivas de desenho |
 | `core/recognition` | Escrita à mão: separação de traços, rede neural e interpretação pelo contexto |
-| `core/playback` | Execução: repetições, dinâmicas, articulações, andamento |
+| `core/playback` | Execução: repetições, saltos, cifras, dinâmicas, articulações, andamento |
 | `core/io` | MusicXML (ler e escrever) e MIDI (ler e escrever) |
 | `app` | Aplicativo Android (Jetpack Compose) |
 | `tools/recognizer` | Treino da rede de reconhecimento (Python) |

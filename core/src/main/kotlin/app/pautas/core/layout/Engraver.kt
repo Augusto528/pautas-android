@@ -366,7 +366,7 @@ class Engraver(private val score: Score, private val only: Int? = null) {
         }
         spans(out, si, ms)
         val roof = chords(out, s, ms)
-        if (si == 0) for (mp in ms) tempo(out, score.measures[mp.index], mp, roof)
+        if (si == 0) { for (mp in ms) tempo(out, score.measures[mp.index], mp, roof); jumps(out, ms) }
         lyrics(out, s, ms)
         return out
     }
@@ -418,6 +418,17 @@ class Engraver(private val score: Score, private val only: Int? = null) {
         m.bpm?.let {
             out += Glyph(0xECA5, x, y, 0, .7f)
             out += Text("= ${if (it % 1.0 == 0.0) it.toInt().toString() else it.toString()}", x + 1.4f, y, 1.8f)
+        }
+    }
+
+    /** Segno, coda, Fine e saltos, acima do que já houver no lugar deles. */
+    private fun jumps(out: MutableList<Prim>, ms: List<MeasurePos>) {
+        fun free(x0: Float, x1: Float) = min(-1.4f, (out.filter { p -> box(p).let { it[2] > x0 && it[0] < x1 } }.minOfOrNull { it.top } ?: 0f) - .6f)
+        for (mp in ms) { val m = score.measures[mp.index]
+            var x = if (mp === ms[0]) mp.contentX - 1.5f else mp.x0
+            for (coda in listOf(false, true)) if (if (coda) m.coda else m.segno) { val y = free(x, x + 3); out.tag(Mark.Sign(mp.index, coda)) { out += Glyph(if (coda) 0xE048 else 0xE047, x, if (coda) y - .4f else y, 0, .8f) }; x += 3.4f }
+            val t = listOfNotNull("Fine".takeIf { m.fine }, "Para a Coda".takeIf { m.toCoda }, m.jump?.label).joinToString("   ")
+            if (t.isNotEmpty()) { val w = textWidth(t, 1.8f); val y = free(mp.x1 - w, mp.x1); out.tag(Mark.Jump(mp.index)) { out += Text(t, mp.x1 - .2f, y, 1.8f, Align.RIGHT, bold = true) } }
         }
     }
 

@@ -5,12 +5,14 @@ import app.pautas.core.model.*
 /** Nota a tocar. Tempos em ticks da execução (repetições já desdobradas). */
 class PlayNote(val part: Int, val key: Int, val velocity: Int, val start: Int, val end: Int)
 
-class PlayBar(val measure: Int, val start: Int, val length: Int)
+/** [full]: duração pela fórmula, maior que [length] na anacruse; [beat]: duração de um tempo. */
+class PlayBar(val measure: Int, val start: Int, val length: Int, val full: Int = length, val beat: Int = TPQ)
 class Tempo(val tick: Int, val bpm: Double)
 class Click(val tick: Int, val strong: Boolean)
 
 /** Execução da partitura: repetições, dinâmicas, articulações, ligaduras e fermatas interpretadas. */
-class Performance(val notes: List<PlayNote>, val bars: List<PlayBar>, val tempos: List<Tempo>, val clicks: List<Click>) {
+class Performance(val notes: List<PlayNote>, val bars: List<PlayBar>, val tempos: List<Tempo>, val clicks: List<Click>,
+                  /** Cifras tocadas como acompanhamento, no canal depois do metrônomo. */ val chords: List<PlayNote> = emptyList()) {
     val length = bars.lastOrNull()?.let { it.start + it.length } ?: 0
     private val at = DoubleArray(tempos.size).also { a ->
         for (i in 1 until a.size) a[i] = a[i - 1] + (tempos[i].tick - tempos[i - 1].tick) * 60.0 / (TPQ * tempos[i - 1].bpm)
@@ -29,12 +31,21 @@ class Performance(val notes: List<PlayNote>, val bars: List<PlayBar>, val tempos
     fun barAt(tick: Int) = bars.lastOrNull { it.start <= tick }
 
     companion object {
-        /** Ordem de execução dos compassos, com ritornelos e casas de 1ª e 2ª vez. */
+        /** Ordem de execução dos compassos: ritornelos, casas e saltos. Depois do salto nada se repete e só a última casa toca. */
         fun order(ms: List<Measure>): List<Int> {
             val out = mutableListOf<Int>()
-            var i = 0; var from = 0; var pass = 1
+            var i = 0; var from = 0; var pass = 1; var jump: Jump? = null
+            fun last(i: Int): Boolean { val v = ms[i].volta ?: return true; return (i downTo 0).takeWhile { ms[it].volta != null }.plus((i until ms.size).takeWhile { ms[it].volta != null }).all { ms[it].volta!! <= v } }
             while (i < ms.size) {
                 val m = ms[i]
+                if (jump != null) {
+                    if (!last(i)) { i++; continue }
+                    out += i
+                    if (m.fine && !jump.coda) break
+                    val to = if (m.toCoda && jump.coda) (i + 1 until ms.size).firstOrNull { ms[it].coda } else null
+                    if (to != null) jump = Jump.DC          // já na coda: segue até o fim
+                    i = to ?: (i + 1); continue
+                }
                 if (m.repeatStart && from != i) { from = i; pass = 1 }
                 if (m.volta != null && m.volta != pass) {
                     if (ms.drop(i).takeWhile { it.volta != null }.any { it.volta == pass }) { i++; continue }
@@ -49,6 +60,7 @@ class Performance(val notes: List<PlayNote>, val bars: List<PlayBar>, val tempos
                     if (m.volta != null || pass == 1) { pass++; i = from; continue }
                     from = i + 1; pass = 1
                 }
+                if (m.jump != null) { jump = m.jump; i = if (jump.segno) (i downTo 0).firstOrNull { ms[it].segno } ?: 0 else 0; continue }
                 i++
             }
             return out
@@ -61,7 +73,7 @@ class Performance(val notes: List<PlayNote>, val bars: List<PlayBar>, val tempos
             var t = 0
             for (m in order) {
                 val cap = score.capacity(m)
-                bars += PlayBar(m, t, cap)
+                bars += PlayBar(m, t, cap, maxOf(cap, score.times[m].ticks), score.times[m].beat)
                 if (tempos.lastOrNull()?.bpm != bpmAt[m]) tempos += Tempo(t, bpmAt[m])
                 val beat = score.times[m].beat; val pick = (score.times[m].ticks - cap).coerceAtLeast(0)
                 for (b in 0 until score.times[m].ticks step beat) if (b >= pick) clicks += Click(t + b - pick, b == 0)
@@ -81,7 +93,22 @@ class Performance(val notes: List<PlayNote>, val bars: List<PlayBar>, val tempos
                 val j = tempos.indexOfLast { it.tick <= a } + 1
                 if (tempos.getOrNull(j)?.tick != b) tempos.add(j, Tempo(b, base))
             }
-            return Performance(notes.sortedBy { it.start }, bars, tempos, clicks)
+            return Performance(notes.sortedBy { it.start }, bars, tempos, clicks, chords(score, bars))
+        }
+
+        /** Baixo na oitava do Dó 2 e o resto perto do Dó central. Cada cifra dura até a próxima, de qualquer pauta, e é atacada de novo em cada compasso. */
+        private fun chords(score: Score, bars: List<PlayBar>): List<PlayNote> {
+            /** Teclas de cada instante escrito do compasso; a mesma cifra em duas pautas soma as mesmas teclas. */
+            val written = score.measures.indices.map { m -> java.util.TreeMap<Int, Set<Int>>().also { at ->
+                for (part in score.parts) for (st in part.staves) for (c in st.bars[m].chords) if (c.tick < score.capacity(m)) {
+                    val up = if (score.concert || part.inst.drums) 0 else part.inst.semis
+                    val (r, _, bass) = Chords.parts(c.text) ?: continue
+                    val root = Chords.pitch(r).midi + up; val low = bass?.let { Chords.pitch(it).midi + up } ?: root
+                    at.merge(c.tick, setOf(36 + low.mod(12)) + Chords.tones(c.text).map { 55 + (root + it - 55).mod(12) }) { a, b -> a + b }
+                } } }
+            val before = written.runningFold(emptySet<Int>()) { k, at -> at.lastEntry()?.value ?: k }
+            return bars.flatMap { b -> val l = (if (0 in written[b.measure]) emptyList() else listOf(0 to before[b.measure])) + written[b.measure].map { it.key to it.value }
+                l.flatMapIndexed { i, (t, keys) -> keys.map { PlayNote(score.parts.size + 1, it, 58, b.start + t, b.start + (l.getOrNull(i + 1)?.first ?: b.length) - TPQ / 16) } } }
         }
 
         private fun staff(score: Score, p: Int, part: Part, st: Staff, bars: List<PlayBar>, out: MutableList<PlayNote>, holds: MutableMap<Int, Int>) {

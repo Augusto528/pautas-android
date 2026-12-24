@@ -171,6 +171,13 @@ data class TimeSig(val beats: Int, val unit: Int, val symbol: Boolean = false) {
 @Serializable
 enum class Barline { NORMAL, DOUBLE, FINAL }
 
+/** Salto no fim do compasso: ao começo (D.C.) ou ao segno (D.S.), e dali até o fim, o Fine ou o "para a coda". */
+@Serializable
+enum class Jump(val label: String, val segno: Boolean) {
+    DC("D.C.", false), DC_FINE("D.C. al Fine", false), DC_CODA("D.C. al Coda", false), DS("D.S.", true), DS_FINE("D.S. al Fine", true), DS_CODA("D.S. al Coda", true);
+    val coda get() = this == DC_CODA || this == DS_CODA
+}
+
 /** Informações de compasso comuns a todas as pautas. `null` = igual ao compasso anterior. */
 @Serializable
 data class Measure(
@@ -186,6 +193,12 @@ data class Measure(
     val barline: Barline = Barline.NORMAL,
     /** Duração real quando difere da fórmula (anacruse). */
     val length: Int? = null,
+    /** Segno e coda ficam no começo do compasso; os outros três, no fim. */
+    val segno: Boolean = false,
+    val coda: Boolean = false,
+    val toCoda: Boolean = false,
+    val fine: Boolean = false,
+    val jump: Jump? = null,
 )
 
 /** Conteúdo de um compasso em uma pauta. As vozes podem estar incompletas: o que falta soa como pausa. */

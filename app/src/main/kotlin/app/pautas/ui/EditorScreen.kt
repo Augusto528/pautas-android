@@ -23,7 +23,7 @@ import androidx.lifecycle.compose.LifecycleEventEffect
 import app.pautas.core.io.Library
 import app.pautas.core.model.*
 
-private enum class Sheet { NONE, MEASURE, PARTS, PROPERTIES, EXPORT, VERSIONS, TEXT, LYRICS }
+private enum class Sheet { NONE, MEASURE, PARTS, PROPERTIES, EXPORT, VERSIONS, TEXT, LYRICS, TRANSPOSE }
 
 @Composable
 fun EditorScreen(library: Library, id: String, onClose: () -> Unit) {
@@ -46,7 +46,10 @@ fun EditorScreen(library: Library, id: String, onClose: () -> Unit) {
             }
             m.failed?.let { Text(it, Modifier.align(Alignment.Center), color = MaterialTheme.colorScheme.error) }
             if (m.doc == null && m.failed == null) CircularProgressIndicator(Modifier.align(Alignment.Center))
-            if (m.rejected.isNotEmpty()) ExtendedFloatingActionButton({ m.clearInk() }, Modifier.align(Alignment.TopEnd).padding(16.dp)) { Text("Limpar traços não reconhecidos") }
+            Row(Modifier.align(Alignment.TopEnd).padding(16.dp), Arrangement.spacedBy(8.dp)) {
+                if (m.fixable != null) ExtendedFloatingActionButton({ m.fixing = true }, containerColor = MaterialTheme.colorScheme.surface, contentColor = MaterialTheme.colorScheme.primary) { Text("Reconheci errado") }
+                if (m.rejected.isNotEmpty()) ExtendedFloatingActionButton({ m.clearInk() }) { Text("Limpar traços não reconhecidos") }
+            }
             SnackbarHost(snack, Modifier.align(Alignment.BottomCenter))
         }
         Palette(m) { sheet = it }
@@ -65,9 +68,11 @@ fun EditorScreen(library: Library, id: String, onClose: () -> Unit) {
             if (first == null) close() else TextPrompt("Texto ou expressão", first.text.orEmpty(), "dolce, pizz., cantabile…", close) { m.text(it); close() }
         }
         Sheet.LYRICS -> score.locate().firstOrNull { it.second.id in m.selection }?.second.let { if (it == null) close() else LyricsDialog(m, score, it.id, close) }
+        Sheet.TRANSPOSE -> TransposeDialog(m, score, close)
         Sheet.NONE -> {}
     }
     m.chordSpot?.let { ChordDialog(m, score, it) { m.chordSpot = null } }
+    if (m.fixing) m.fixable.let { l -> if (l == null) m.fixing = false else FixDialog(m, l) { m.fixing = false } }
     if (m.askMeasures) MoreMeasuresDialog(m) { m.askMeasures = false }
     m.clefSpot?.let { ClefDialog(m, score, it) { m.clefSpot = null } }
 }
@@ -111,19 +116,28 @@ private fun TopBar(m: EditorModel, onClose: () -> Unit, open: (Sheet) -> Unit) {
                 FilledIconButton({ m.play() }, Modifier.size(48.dp).semantics { contentDescription = if (m.playing) "Pausar" else "Tocar" }) { Icon(if (m.playing) Icons.Pause else Icons.Play, null) }
                 PaletteButton("Metrônomo", m.metronome, icon = Icons.Metronome) { m.toggleMetronome() }
                 Box {
-                    PaletteButton("Andamento da reprodução", text = "${(m.speed * 100).toInt()}%") { speeds = true }
-                    DropdownMenu(speeds, { speeds = false }) { for (v in listOf(.5, .6, .7, .8, .9, 1.0, 1.1, 1.25, 1.5)) DropdownMenuItem({ Text("${(v * 100).toInt()}% do andamento") }, { m.speed(v); speeds = false }) }
+                    PaletteButton("Opções de reprodução", text = "${(m.speed * 100).toInt()}%") { speeds = true }
+                    DropdownMenu(speeds, { speeds = false }) {
+                        @Composable fun Check(label: String, on: Boolean, f: () -> Unit) = DropdownMenuItem({ Text(label) }, f, trailingIcon = { Checkbox(on, null) })
+                        Check("Contar um compasso antes", m.countIn) { m.countIn = !m.countIn }
+                        Check("Tocar as cifras", m.chordSound) { m.toggleChords() }
+                        Check("Repetir o trecho selecionado", m.loop) { m.toggleLoop() }
+                        HorizontalDivider()
+                        for (v in listOf(.5, .6, .7, .8, .9, 1.0, 1.1, 1.25, 1.5)) DropdownMenuItem({ Text("${(v * 100).toInt()}% do andamento") }, { m.speed(v); speeds = false }, trailingIcon = { if (v == m.speed) Text("atual") })
+                    }
                 }
+                if (wide) PaletteButton("Compartilhar", icon = Icons.Share) { open(Sheet.EXPORT) }
                 Box {
                     PaletteButton("Mais opções", icon = Icons.More) { menu = true }
                     DropdownMenu(menu, { menu = false }) {
                         fun go(s: Sheet) = { menu = false; open(s) }
                         DropdownMenuItem({ Text("Instrumentos e volumes") }, go(Sheet.PARTS))
                         DropdownMenuItem({ Text("Título, compositor e página") }, go(Sheet.PROPERTIES))
+                        DropdownMenuItem({ Text("Transpor a partitura") }, go(Sheet.TRANSPOSE))
                         if (m.score?.parts?.any { it.inst.transposing } == true) DropdownMenuItem({ Text("Mostrar em som real") }, { m.edit { it.inConcert(!it.concert) }; menu = false }, trailingIcon = { Checkbox(m.score?.concert == true, null) })
                         DropdownMenuItem({ Text("Escrever com o dedo") }, { m.fingerWrites = !m.fingerWrites; menu = false }, trailingIcon = { Checkbox(m.fingerWrites, null) })
                         HorizontalDivider()
-                        DropdownMenuItem({ Text("Exportar") }, go(Sheet.EXPORT))
+                        DropdownMenuItem({ Text("Compartilhar ou exportar") }, go(Sheet.EXPORT))
                         DropdownMenuItem({ Text("Imprimir") }, { menu = false; m.score?.let { print(context, it, m.only, m.newId) } })
                         DropdownMenuItem({ Text("Versões") }, go(Sheet.VERSIONS))
                     }
@@ -213,6 +227,7 @@ private fun Palette(m: EditorModel, open: (Sheet) -> Unit) {
             Key("Copiar", icon = Icons.Copy) { m.copy() }
         }
         // sempre à vista, mesmo quando o resto da paleta precisa rolar
+        if (has) PaletteButton("Tocar o trecho selecionado", icon = Icons.Play, width = 40.dp) { m.playSelection() }
         if (has) PaletteButton("Apagar", icon = Icons.Delete, width = 40.dp) { m.delete() }
         if (m.spot != null || has) TextButton({ m.chordHere() }, Modifier.widthIn(min = 40.dp), contentPadding = PaddingValues(6.dp)) { Text("Cifra") }
         if (m.spot != null) PaletteButton("Colar", icon = Icons.Paste, width = 40.dp) { m.paste() }

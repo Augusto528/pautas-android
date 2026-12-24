@@ -42,6 +42,7 @@ import app.pautas.core.layout.Line
 import app.pautas.core.layout.Smufl
 import app.pautas.core.layout.Text as ScoreText
 import app.pautas.core.model.*
+import app.pautas.core.recognition.Reading
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -198,6 +199,13 @@ fun MeasureDialog(m: EditorModel, s: Score, at: Spot, onClose: () -> Unit) {
         }
         Toggle("Início de repetição", ms.repeatStart) { v -> change { it.copy(repeatStart = v) } }
         Toggle("Fim de repetição", ms.repeatEnd) { v -> change { it.copy(repeatEnd = v) } }
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            @Composable fun Mark(label: String, on: Boolean, cp: Int? = null, f: (Measure) -> Measure) = FilterChip(on, { change(f) }, { Text(label) }, leadingIcon = cp?.let { { MusicGlyph(glyph(it), Modifier.size(24.dp), 4.5f) } })
+            Mark("Segno no começo", ms.segno, 0xE047) { it.copy(segno = !it.segno) }; Mark("Coda no começo", ms.coda, 0xE048) { it.copy(coda = !it.coda) }
+            Mark("Fine no fim", ms.fine) { it.copy(fine = !it.fine) }; Mark("Para a Coda no fim", ms.toCoda) { it.copy(toCoda = !it.toCoda) }
+        }
+        Choice("Salto no fim do compasso", ms.jump, listOf<Pair<Jump?, String>>(null to "Nenhum") + Jump.entries.map { it to it.label + if (it.segno) ", volta ao segno" else ", volta ao começo" }, Modifier.fillMaxWidth()) { j -> change { it.copy(jump = j) } }
+        jumpProblem(s)?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Choice("Casa", ms.volta, listOf(null to "Nenhuma", 1 to "1ª vez", 2 to "2ª vez", 3 to "3ª vez"), Modifier.weight(1f)) { v -> change { it.copy(volta = v) } }
             Choice("Barra final", ms.barline, listOf(Barline.NORMAL to "Simples", Barline.DOUBLE to "Dupla", Barline.FINAL to "Final"), Modifier.weight(1f)) { v -> change { it.copy(barline = v) } }
@@ -208,6 +216,16 @@ fun MeasureDialog(m: EditorModel, s: Score, at: Spot, onClose: () -> Unit) {
             OutlinedButton({ m.edit { addMeasures(it, it.measures.size, 8) } }) { Text("Mais 8 no fim") }
             OutlinedButton({ if (m.edit { deleteMeasures(it, i, i) }) onClose() }) { Text("Excluir compasso", color = MaterialTheme.colorScheme.error) }
         }
+    }
+}
+
+/** O sinal que falta para os saltos da partitura fazerem o que dizem. */
+private fun jumpProblem(s: Score): String? { val l = s.measures.mapNotNull { it.jump }
+    return when {
+        l.any { it.segno } && s.measures.none { it.segno } -> "Falta marcar o segno: sem ele, o D.S. volta ao começo."
+        l.any { it == Jump.DC_FINE || it == Jump.DS_FINE } && s.measures.none { it.fine } -> "Falta marcar o Fine: sem ele, a música vai até o fim."
+        l.any { it.coda } && (s.measures.none { it.toCoda } || s.measures.none { it.coda }) -> "Faltam o \"Para a Coda\" e a coda: sem os dois, a música segue até o fim."
+        else -> null
     }
 }
 
@@ -325,7 +343,76 @@ fun PropertiesDialog(m: EditorModel, s: Score, onClose: () -> Unit) {
     }
 }
 
-// -------------------------------------------------------------------- exportar e versões
+private val INTERVALS = listOf("", "2ª menor", "2ª maior", "3ª menor", "3ª maior", "4ª justa", "trítono", "5ª justa", "6ª menor", "6ª maior", "7ª menor", "7ª maior", "oitava")
+
+@Composable
+fun TransposeDialog(m: EditorModel, s: Score, onClose: () -> Unit) {
+    var n by remember { mutableIntStateOf(0) }
+    fun name(i: Int) = if (i == 0) "Sem mudança" else "${INTERVALS[abs(i)]} ${if (i > 0) "acima" else "abaixo"} (${abs(i)} ${if (abs(i) == 1) "semitom" else "semitons"})".replaceFirstChar { it.uppercaseChar() }
+    fun key(i: Int) = KEYS.first { it.first == m.edits.transposeAll(s.copy(parts = emptyList()), i).keys[0] }.second
+    Panel("Transpor a partitura", onClose, "Transpor", { if (m.edit { transposeAll(it, n) }) onClose() }, true, n != 0) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            PaletteButton("Descer um semitom", enabled = n > -12, icon = Icons.Down) { n-- }
+            Text(name(n), Modifier.weight(1f), style = MaterialTheme.typography.titleMedium, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+            PaletteButton("Subir um semitom", enabled = n < 12, icon = Icons.Up) { n++ }
+        }
+        Text("Tom no começo: ${key(0)}." + if (n == 0) "" else " Passa a ${key(n)}.")
+        Text("Muda as notas, as armaduras e as cifras de todas as partes, menos a percussão. Dá para desfazer.", style = MaterialTheme.typography.bodySmall)
+    }
+}
+
+// -------------------------------------------------------------------- correção do reconhecimento
+
+/** Mostra a última escrita: a pessoa toca no que saiu errado e diz o que era. */
+@Composable
+fun FixDialog(m: EditorModel, l: EditorModel.LastInk, onClose: () -> Unit) {
+    var picked by remember(l) { mutableStateOf(if (l.rejected.isNotEmpty()) l.rejected.toSet() else if (l.groups.size == 1) l.strokes.indices.toSet() else emptySet()) }
+    var single by remember { mutableStateOf(false) }
+    var what by remember(l) { mutableStateOf<Reading?>(null) }
+    var dots by remember(l) { mutableIntStateOf(0) }
+    var chord by remember(l) { mutableStateOf("") }
+    val good = Chords.clean(chord)
+    val w = what; val ready = picked.isNotEmpty() && w != null && (w.kind != "Cifra" || good != null)
+    Panel("O que você escreveu?", onClose, "Corrigir", { m.fix(picked, w!!, if (w.base == null) 0 else dots, good.takeIf { w.kind == "Cifra" }); onClose() }, true, ready, wide = true) {
+        if (l.strokes.size > 1) Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
+            Text("Toque no que saiu errado. O que estiver em azul será corrigido.", Modifier.weight(1f))
+            FilterChip(single, { single = !single }, { Text("Escolher traço por traço") })
+        }
+        InkPreview(l, picked, Modifier.fillMaxWidth().height(200.dp)) { i ->
+            val g = if (single) setOf(i) else l.groups.firstOrNull { i in it }?.toSet() ?: setOf(i)
+            picked = if (i in picked) picked - g else picked + g
+        }
+        for ((section, options) in Reading.all.groupBy { it.section }) {
+            Text(section, style = MaterialTheme.typography.titleSmall)
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                for (r in options) FilterChip(what === r, { what = r }, { Text(r.label) }, leadingIcon = if (r.cp == 0) null else { { MusicGlyph(glyph(r.cp), Modifier.size(28.dp), 4.5f) } })
+                if (section == "Cifra") OutlinedTextField(chord, { chord = it; what = options[0] }, Modifier.width(260.dp), placeholder = { Text("F#m7, Bb/D, C7M…") }, singleLine = true, isError = chord.isNotBlank() && good == null)
+            }
+            if (section == "Pausas") Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { for (d in 0..2) FilterChip(dots == d, { dots = d }, { Text(listOf("Sem ponto", "Um ponto", "Dois pontos")[d]) }, enabled = w?.base != null) }
+        }
+        Text("O desenho e o que ele era ficam guardados em Treinar com minha letra, só neste tablet.", style = MaterialTheme.typography.bodySmall)
+    }
+}
+
+/** A tinta sobre a pauta em que foi escrita; o toque escolhe o traço mais perto. */
+@Composable
+private fun InkPreview(l: EditorModel.LastInk, picked: Set<Int>, modifier: Modifier, onPick: (Int) -> Unit) {
+    val ink = l.strokes.map { it.stroke }; val top = l.top(ink.indices.toList()); val pick by rememberUpdatedState(onPick)
+    val x0 = ink.minOf { it.x0 } - 2; val x1 = ink.maxOf { it.x1 } + 2; val y0 = minOf(top, ink.minOf { it.y0 }) - 1; val y1 = maxOf(top + 4, ink.maxOf { it.y1 }) + 1
+    fun scale(w: Float, h: Float) = minOf(w / (x1 - x0), h / (y1 - y0))
+    val on = MaterialTheme.colorScheme.primary; val off = MaterialTheme.colorScheme.onSurface; val line = MaterialTheme.colorScheme.outline
+    Canvas(modifier.background(androidx.compose.ui.graphics.Color.White, RoundedCornerShape(12.dp)).border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(12.dp)).semantics { contentDescription = "Seus traços" }
+        .pointerInput(l) { detectTapGestures { p -> val k = scale(size.width.toFloat(), size.height.toFloat()); val x = (p.x - size.width / 2) / k + (x0 + x1) / 2; val y = (p.y - size.height / 2) / k + (y0 + y1) / 2
+            ink.indices.minByOrNull { i -> ink[i].xs.indices.minOf { j -> kotlin.math.hypot(ink[i].xs[j] - x, ink[i].ys[j] - y) } }?.let { pick(it) } } }) {
+        val k = scale(size.width, size.height); fun at(x: Float, y: Float) = androidx.compose.ui.geometry.Offset(size.width / 2 + (x - (x0 + x1) / 2) * k, size.height / 2 + (y - (y0 + y1) / 2) * k)
+        for (i in 0..4) at(0f, top + i).y.let { drawLine(line, androidx.compose.ui.geometry.Offset(12.dp.toPx(), it), androidx.compose.ui.geometry.Offset(size.width - 12.dp.toPx(), it), 1.dp.toPx()) }
+        ink.forEachIndexed { i, s -> val p = androidx.compose.ui.graphics.Path(); s.xs.indices.forEach { j -> at(s.xs[j], s.ys[j]).let { if (j == 0) p.moveTo(it.x, it.y) else p.lineTo(it.x, it.y) } }
+            if (s.xs.size == 1) at(s.xs[0], s.ys[0]).let { p.lineTo(it.x + 1, it.y) }
+            drawPath(p, if (i in picked) on else off, style = androidx.compose.ui.graphics.drawscope.Stroke(3.dp.toPx(), cap = androidx.compose.ui.graphics.StrokeCap.Round, join = androidx.compose.ui.graphics.StrokeJoin.Round)) }
+    }
+}
+
+// -------------------------------------------------------------------- compartilhar, exportar e versões
 
 @Composable
 fun ExportDialog(m: EditorModel, s: Score, onClose: () -> Unit) {
@@ -339,19 +426,25 @@ fun ExportDialog(m: EditorModel, s: Score, onClose: () -> Unit) {
         val k = kind ?: return@rememberLauncherForActivityResult
         progress = 0f; error = null
         scope.launch {
-            try { withContext(Dispatchers.Default) { export(context, uri, k, s, m.only, m.newId) { progress = it } }; m.messages.trySend("Arquivo exportado"); onClose() }
+            try { withContext(Dispatchers.Default) { export(context, uri, k, s, m.only, m.newId, m.chordSound) { progress = it } }; m.messages.trySend("Arquivo exportado"); onClose() }
             catch (e: Exception) { if (e is kotlinx.coroutines.CancellationException) throw e; error = "Não foi possível exportar: ${e.message}" }
             progress = null
         }
     }
+    fun share(k: Export) { progress = 0f; error = null; scope.launch {
+        try { val f = withContext(Dispatchers.Default) { prepare(context, fileName(s, k, m.only)) { o -> write(context, o, k, s, m.only, m.newId, m.chordSound) { progress = it } } }; send(context, f, k.mime); onClose() }
+        catch (e: Exception) { if (e is kotlinx.coroutines.CancellationException) throw e; error = "Não foi possível compartilhar: ${e.message}" }
+        progress = null
+    } }
     val part = m.only?.let { s.parts.getOrNull(it)?.name }
-    Panel("Exportar", { if (progress == null) onClose() }, enabled = progress == null) {
-        for (k in Export.entries) OutlinedButton({
+    Panel("Compartilhar ou exportar", { if (progress == null) onClose() }, enabled = progress == null) {
+        for (k in Export.entries) Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) { Text(k.label + if (part != null && k == Export.PDF) " (só $part)" else "", Modifier.weight(1f))
+            if (k == Export.PDF) Button({ share(k) }, enabled = progress == null) { Text("Compartilhar") } else FilledTonalButton({ share(k) }, enabled = progress == null) { Text("Compartilhar") }
+            OutlinedButton({
             kind = k
-            val name = (s.title.ifBlank { "Partitura" } + if (part != null && k == Export.PDF) " - $part" else "").replace(Regex("[\\\\/:*?\"<>|]"), "_")
-            save.launch(android.content.Intent(android.content.Intent.ACTION_CREATE_DOCUMENT).addCategory(android.content.Intent.CATEGORY_OPENABLE).setType(k.mime).putExtra(android.content.Intent.EXTRA_TITLE, "$name.${k.ext}"))
-        }, Modifier.fillMaxWidth(), enabled = progress == null) { Text(k.label + if (part != null && k == Export.PDF) " (só $part)" else "") }
-        if (s.parts.size > 1) Text("Para o PDF de uma parte, escolha a parte no alto da tela antes de exportar.", style = MaterialTheme.typography.bodySmall)
+            save.launch(android.content.Intent(android.content.Intent.ACTION_CREATE_DOCUMENT).addCategory(android.content.Intent.CATEGORY_OPENABLE).setType(k.mime).putExtra(android.content.Intent.EXTRA_TITLE, fileName(s, k, m.only)))
+        }, enabled = progress == null) { Text("Salvar") } }
+        if (s.parts.size > 1) Text("Compartilhar abre a lista do Android, com WhatsApp, e-mail e outros. Para o PDF de uma parte, escolha a parte no alto da tela antes.", style = MaterialTheme.typography.bodySmall)
         progress?.let { p -> LinearProgressIndicator({ p }, Modifier.fillMaxWidth()) }
         error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
     }
