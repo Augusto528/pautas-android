@@ -1,5 +1,11 @@
+<!-- Semínima cuja haste é o lápis de regente, sobre a pauta. -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
-    <path android:strokeColor="#F6F1E6" android:strokeWidth="1.6" android:pathData="M28,40H80M28,47H80M28,54H80M28,61H80M28,68H80" />
-    <path android:strokeColor="#E2683C" android:strokeWidth="5" android:strokeLineCap="round" android:strokeLineJoin="round" android:pathData="M34,66C40,38 46,38 50,54S60,72 74,36" />
-    <path android:fillColor="#E2683C" android:pathData="M74,36m-5,0a5,5 0,1 1,10 0a5,5 0,1 1,-10 0" />
+    <group android:pivotX="54" android:pivotY="54" android:scaleX=".86" android:scaleY=".86">
+    <path android:strokeColor="#5C76EA" android:strokeWidth="1.5" android:pathData="M-12,42H120M-12,51H120M-12,60H120M-12,69H120M-12,78H120" />
+    <path android:fillColor="#FFFFFF" android:pathData="M57.5,64.5C60.8,70.2 56.6,77.6 48.6,81.2C41.6,84.4 34.6,83 32.4,78.2C30,73 34.4,66.6 41.4,63.6C48,60.8 54.8,60.6 57.5,64.5z" />
+    <path android:fillColor="#FFFFFF" android:pathData="M51.6,71L64.4,37.2L71.2,39.8L58.4,73.4z" />
+    <path android:fillColor="#E8443C" android:pathData="M64.4,37.2L68.2,27.2L75,29.8L71.2,39.8z" />
+    <path android:fillColor="#F7D9B0" android:pathData="M68.2,27.2L74.6,19.6L75,29.8z" />
+    <path android:fillColor="#E8443C" android:pathData="M72.5,22.1L74.6,19.6L74.75,22.95z" />
+    </group>
 </vector>

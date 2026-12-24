@@ -4,6 +4,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -20,9 +21,16 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.draw.shadow
+import app.pautas.core.layout.Engraver
+import app.pautas.core.layout.Page
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -43,12 +51,13 @@ import kotlin.math.abs
 import kotlin.math.roundToInt
 
 @Composable
-private fun Panel(title: String, onClose: () -> Unit, confirm: String = "Fechar", onConfirm: () -> Unit = onClose, dismiss: Boolean = false, enabled: Boolean = true, scroll: Boolean = true, body: @Composable ColumnScope.() -> Unit) = AlertDialog(
-    onClose, { Button(onConfirm, enabled = enabled) { Text(confirm) } }, Modifier.widthIn(max = 640.dp),
-    dismissButton = if (dismiss) ({ TextButton(onClose) { Text("Cancelar") } }) else null, title = { Text(title) },
-    text = { Column(if (scroll) Modifier.verticalScroll(rememberScrollState()) else Modifier, verticalArrangement = Arrangement.spacedBy(12.dp), content = body) },
-    properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false),
-)
+private fun Panel(title: String, onClose: () -> Unit, confirm: String = "Fechar", onConfirm: () -> Unit = onClose, dismiss: Boolean = false, enabled: Boolean = true, scroll: Boolean = true, wide: Boolean = false, body: @Composable ColumnScope.() -> Unit) = Dialog(onClose, DialogProperties(usePlatformDefaultWidth = false)) {
+    Surface(Modifier.padding(24.dp).widthIn(max = if (wide) 1000.dp else 640.dp).fillMaxWidth(), MaterialTheme.shapes.extraLarge, shadowElevation = 12.dp) { Column(Modifier.padding(start = 28.dp, end = 28.dp, top = 24.dp, bottom = 20.dp)) {
+        Text(title, Modifier.padding(bottom = 16.dp).semantics { heading() }, style = MaterialTheme.typography.headlineSmall)
+        Column(Modifier.weight(1f, false).then(if (scroll) Modifier.verticalScroll(rememberScrollState()) else Modifier), verticalArrangement = Arrangement.spacedBy(12.dp), content = body)
+        Row(Modifier.fillMaxWidth().padding(top = 20.dp), Arrangement.spacedBy(8.dp, Alignment.End)) { if (dismiss) TextButton(onClose) { Text("Cancelar") }; Button(onConfirm, enabled = enabled) { Text(confirm) } }
+    } }
+}
 
 @Composable
 fun TextPrompt(title: String, value: String, hint: String, onClose: () -> Unit, onOk: (String) -> Unit) {
@@ -112,7 +121,7 @@ fun NewScoreDialog(onClose: () -> Unit, onCreate: (Score) -> Unit) {
     Panel("Nova partitura", onClose, "Criar", {
         var n = 0L
         onCreate(Edits { ++n }.newScore(title.trim().ifEmpty { "Sem título" }, composer.trim(), insts.toList(), time, key, bpm ?: 100.0, bars, pickup))
-    }, true, insts.isNotEmpty()) {
+    }, true, insts.isNotEmpty(), scroll = false, wide = true) { Row(horizontalArrangement = Arrangement.spacedBy(28.dp)) { Column(Modifier.weight(1f).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         OutlinedTextField(title, { title = it }, Modifier.fillMaxWidth(), label = { Text("Título") }, singleLine = true)
         OutlinedTextField(composer, { composer = it }, Modifier.fillMaxWidth(), label = { Text("Compositor") }, singleLine = true)
         Choice("Formação", template, TEMPLATES.map { it.first to it.first }.let { l -> if (template == null) listOf(null to "Personalizada") + l else l }, Modifier.fillMaxWidth()) { t -> template = t; TEMPLATES.firstOrNull { it.first == t }?.let { insts.clear(); insts.addAll(it.second) } }
@@ -129,6 +138,24 @@ fun NewScoreDialog(onClose: () -> Unit, onCreate: (Score) -> Unit) {
             Choice("Anacruse", pickup, listOf<Pair<Int?, String>>(null to "Nenhuma") + Base.entries.filter { it.ticks < time.ticks && it.ordinal in 1..4 }.flatMap { b -> listOf(Duration(b), Duration(b, 1)) }.filter { it.ticks < time.ticks }.map { it.ticks to figure(it) }, Modifier.weight(1f)) { pickup = it }
         }
         BpmField(bpm) { bpm = it }
+        }
+        // a primeira página, gravada de verdade com o que foi escolhido até aqui
+        if (LocalConfiguration.current.screenWidthDp >= 840) {
+            val chosen = listOf(title, composer, insts.toList(), time, key, bpm, bars, pickup)
+            val page by produceState<Page?>(null, chosen) { value = withContext(Dispatchers.Default) {
+                var n = 0L
+                if (insts.isEmpty()) null else Engraver(Edits { ++n }.newScore(title.trim().ifEmpty { "Sem título" }, composer.trim(), insts.toList(), time, key, bpm ?: 100.0, minOf(bars, 32), pickup)).layout().pages.first()
+            } }
+            PagePreview(page, Modifier.padding(8.dp).width(400.dp).aspectRatio(210f / 297, true).border(1.dp, MaterialTheme.colorScheme.outlineVariant))
+        }
+    } }
+}
+
+@Composable
+private fun PagePreview(page: Page?, modifier: Modifier) {
+    val context = LocalContext.current; val painter = remember { PagePainter(context) }
+    Canvas(modifier.shadow(6.dp).background(androidx.compose.ui.graphics.Color.White).semantics { contentDescription = "Como a primeira página vai ficar" }) {
+        page?.let { p -> val k = size.width / p.w; drawIntoCanvas { c -> c.nativeCanvas.run { save(); scale(k, k); painter.draw(this, p.prims); restore() } } }
     }
 }
 
@@ -227,7 +254,7 @@ private fun ClefPreview(clef: Clef, modifier: Modifier, onLine: (Int) -> Unit) {
         drawIntoCanvas { c -> c.nativeCanvas.run {
             save(); scale(k, k); translate(0f, 3.5f)
             painter.draw(this, (0..4).map { Line(1f, it.toFloat(), w - 1, it.toFloat(), .13f) } + Glyph(Smufl.clef(clef), 2f, y))
-            painter.draw(this, listOf(Line(1f, y, w - 1, y, .22f), Glyph(Smufl.HEAD_WHOLE, w / 2, y), ScoreText(clef.sign.label, w / 2 + 2.4f, y - .35f, 1.6f)), 0xFFC4512D.toInt()); restore()
+            painter.draw(this, listOf(Line(1f, y, w - 1, y, .22f), Glyph(Smufl.HEAD_WHOLE, w / 2, y), ScoreText(clef.sign.label, w / 2 + 2.4f, y - .35f, 1.6f)), 0xFF2140C8.toInt()); restore()
         } }
     }
 }

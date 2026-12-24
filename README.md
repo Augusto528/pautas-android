@@ -29,6 +29,10 @@ Cada pull request compila, roda os testes locais e repete o roteiro num emulador
 - **Anotar à mão:** desenho livre em azul, preso ao compasso, que o reconhecimento ignora. A borracha tira um traço por vez.
 - **Compasso:** toque num compasso e em "Compasso N" para clave, armadura, fórmula, repetições, andamento e inserir ou excluir.
 
+## Visual
+
+O tema parte do lápis de regente: azul para a marca e o que está ativo ou escolhido, vermelho só para o que vai sair ou pede atenção, sobre papel branco. Títulos em Besley, interface em Instrument Sans (`Theme.kt`). As miniaturas da biblioteca são a própria partitura, gravada na hora. A paleta do editor mostra figuras ao inserir, ações quando há notas escolhidas e uma orientação nos outros casos.
+
 ## Atualizações
 
 O app procura a versão nova em [Releases](https://github.com/Augusto528/pautas-android/releases) quando a biblioteca abre, no máximo de hora em hora, e também ao tocar no número da versão. Para publicar: suba `versao` em `app/build.gradle.kts` e escreva as novidades em `NOTAS.md`. Com os segredos `PAUTAS_KEYSTORE_B64` e `PAUTAS_KEYSTORE_PASSWORD` cadastrados, o CI publica a versão sozinho quando os testes da `main` passam; sem eles, gere o APK com a chave de sempre e crie a versão `vX.Y.Z` com ele anexado. O repositório precisa continuar público para isso funcionar.

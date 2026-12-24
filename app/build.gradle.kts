@@ -12,7 +12,7 @@ android {
         minSdk = 29
         targetSdk = 36
         // -Pversao e -PenderecoAtualizacao existem para o teste de atualização em tools/tablet.sh
-        val version = providers.gradleProperty("versao").getOrElse("0.6.0")
+        val version = providers.gradleProperty("versao").getOrElse("0.7.0")
         versionName = version
         versionCode = version.split('.').fold(0) { a, n -> a * 100 + n.toInt() }
         val updates = providers.gradleProperty("enderecoAtualizacao")
@@ -31,6 +31,7 @@ android {
     androidResources { noCompress += "sf2" }
     testOptions { unitTests { isIncludeAndroidResources = true } }
     sourceSets["androidTest"].kotlin.directories.add("../core/src/fixtures/kotlin")
+    sourceSets["test"].kotlin.directories.add("../core/src/fixtures/kotlin")
 }
 
 // Os testes locais usam a biblioteca nativa do Ink para JVM; a de Android só existe no aparelho.

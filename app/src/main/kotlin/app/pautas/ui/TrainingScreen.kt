@@ -21,8 +21,9 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
+import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import app.pautas.core.recognition.*
@@ -80,7 +81,7 @@ fun TrainingScreen(store: HandStore, onBack: () -> Unit) {
         Scaffold { pad -> Column(Modifier.padding(pad).padding(horizontal = 32.dp)) {
             Row(Modifier.padding(top = 28.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                 PaletteButton("Voltar", enabled = progress == null, icon = Icons.Back, onClick = onBack)
-                Text("Treinar com minha letra", style = MaterialTheme.typography.headlineMedium, fontFamily = FontFamily.Serif)
+                Text("Treinar com minha letra", style = MaterialTheme.typography.headlineMedium)
             }
             Text("Copie cada figura do seu jeito de escrever. Depois o app se ajusta à sua letra. As amostras ficam só neste tablet, a menos que você as exporte.", color = MaterialTheme.colorScheme.onSurfaceVariant)
             Row(Modifier.padding(vertical = 12.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
@@ -98,7 +99,8 @@ fun TrainingScreen(store: HandStore, onBack: () -> Unit) {
                 for ((section, l) in all.groupBy { it.section }) {
                     item(span = { GridItemSpan(maxLineSpan) }) { Text(section, Modifier.padding(top = 8.dp), style = MaterialTheme.typography.titleMedium) }
                     items(l, { it.id }) { e -> Card(Modifier.clickable(enabled = progress == null) { at = e.id }, colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)) {
-                        Column(Modifier.fillMaxWidth().padding(16.dp)) {
+                        ModelPreview(e, Modifier.fillMaxWidth().height(84.dp))
+                        Column(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 14.dp)) {
                             Text(e.title); val n = count[e.id] ?: 0
                             Text(if (n == 0) "Nenhuma amostra" else if (n == 1) "1 amostra" else "$n amostras", style = MaterialTheme.typography.bodySmall, color = if (n == 0) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.primary)
                         }
@@ -114,6 +116,18 @@ fun TrainingScreen(store: HandStore, onBack: () -> Unit) {
 
 private const val MIN = 40
 
+/** O modelo do exercício gravado numa pauta. */
+@Composable
+private fun ModelPreview(e: Exercise, modifier: Modifier) {
+    val context = LocalContext.current; val painter = remember { PagePainter(context) }; val model = remember(e.id) { e.model() }
+    androidx.compose.foundation.Canvas(modifier) { drawIntoCanvas { c -> c.nativeCanvas.run {
+        val k = size.height / 13; val w = size.width / k
+        save(); scale(k, k); translate(0f, 4.5f)
+        painter.draw(this, (0..4).map { app.pautas.core.layout.Line(1.6f, it.toFloat(), w - 1.6f, it.toFloat(), .11f) }, 0xFFB4BDCD.toInt())
+        translate(w / 2 - if (e.expected.size > 1) 6.5f else 1.2f, 0f); painter.draw(this, model); restore()
+    } } }
+}
+
 @Composable
 private fun Practice(e: Exercise, saved: Int, number: Int, total: Int, back: () -> Unit, skip: () -> Unit, forget: () -> Unit, done: (List<List<Stroke>>) -> Unit) {
     val ink = remember(e.id) { mutableStateListOf<Stroke>() }
@@ -123,7 +137,7 @@ private fun Practice(e: Exercise, saved: Int, number: Int, total: Int, back: () 
         Row(Modifier.padding(horizontal = 24.dp, vertical = 16.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
             PaletteButton("Voltar à lista", icon = Icons.Back, onClick = back)
             Column(Modifier.weight(1f)) {
-                Text(e.title, style = MaterialTheme.typography.headlineSmall, fontFamily = FontFamily.Serif)
+                Text(e.title, style = MaterialTheme.typography.headlineSmall)
                 Text("$number de $total. Copie o modelo, uma vez em cada espaço." + if (saved > 0) " Você já guardou $saved." else "", style = MaterialTheme.typography.bodySmall)
             }
             if (saved > 0) TextButton(forget) { Text("Apagar as guardadas") }
@@ -170,10 +184,10 @@ class TrainingPad(context: Context) : View(context) {
     override fun onDraw(c: Canvas) {
         if (exercise == null) return
         c.save(); c.scale(scale, scale); c.translate(left, top)
-        line.color = 0xFF9A958A.toInt(); line.strokeWidth = .1f; for (i in 0..4) c.drawLine(0f, i.toFloat(), (copies + 1) * column, i.toFloat(), line)
-        line.color = 0xFFD3CDBF.toInt(); for (i in 1..copies) c.drawLine(i * column, -5f, i * column, 9f, line)
+        line.color = 0xFF8A93A8.toInt(); line.strokeWidth = .1f; for (i in 0..4) c.drawLine(0f, i.toFloat(), (copies + 1) * column, i.toFloat(), line)
+        line.color = 0xFFCBD3E0.toInt(); for (i in 1..copies) c.drawLine(i * column, -5f, i * column, 9f, line)
         c.save(); c.translate(2.5f, 0f); painter.draw(c, model); c.restore()
-        line.color = 0xFF1F2A44.toInt(); line.strokeWidth = 2.2f * density / scale
+        line.color = 0xFF10131F.toInt(); line.strokeWidth = 2.2f * density / scale
         for (s in ink) trace(c, s.xs::get, s.ys::get, s.xs.size)
         if (pen >= 0) trace(c, xs::get, ys::get, xs.size)
         c.restore()

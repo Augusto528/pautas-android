@@ -10,7 +10,10 @@ import android.view.View
 import android.view.ViewGroup
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import app.pautas.core.edit.Edits
 import app.pautas.core.io.Library
+import app.pautas.core.Ids
+import app.pautas.core.fill
 import app.pautas.core.layout.Engraver
 import app.pautas.core.model.*
 import app.pautas.core.recognition.HandStore
@@ -43,7 +46,15 @@ class AppTest {
     private fun shot(name: String) {
         rule.waitForIdle()
         val v = rule.activity.window.decorView
-        val b = Bitmap.createBitmap(v.width, v.height, Bitmap.Config.ARGB_8888); v.draw(Canvas(b))
+        val b = Bitmap.createBitmap(v.width, v.height, Bitmap.Config.ARGB_8888); val c = Canvas(b)
+        // janelas e menus são outras raízes: por cima da principal, escurecida, no lugar delas
+        val roots = Class.forName("android.view.WindowManagerGlobal").let { g -> val i = g.getMethod("getInstance").invoke(null); g.getDeclaredField("mViews").apply { isAccessible = true }.get(i) as List<*> }.filterIsInstance<View>().filter { it.isShown && it.width > 0 }
+        for (r in roots) {
+            val p = r.layoutParams as android.view.WindowManager.LayoutParams; val at = IntArray(2); r.getLocationOnScreen(at)
+            if (p.flags and android.view.WindowManager.LayoutParams.FLAG_DIM_BEHIND != 0) c.drawColor(0x66000000)
+            c.save(); if (r !== v) { if (at[0] == 0 && at[1] == 0 && r.width < v.width) c.translate((v.width - r.width) / 2f, (v.height - r.height) / 2f) else c.translate(at[0].toFloat(), at[1].toFloat()) }
+            r.draw(c); c.restore()
+        }
         File("build/shots").apply { mkdirs() }.resolve("$name.png").outputStream().use { b.compress(Bitmap.CompressFormat.PNG, 100, it) }
     }
 
@@ -139,6 +150,35 @@ class AppTest {
         rule.onNodeWithContentDescription("Voltar").performClick()
         until(20000) { rule.onAllNodesWithText("Prelúdio").fetchSemanticsNodes().isNotEmpty() }
         shot("6-biblioteca")
+    }
+
+    @Test fun `biblioteca com obras e pastas`() {
+        val ids = Ids(); val ed = Edits(ids)
+        fun work(t: String, c: String, inst: List<String>, key: Int, time: TimeSig, folder: String, vararg music: List<String>) {
+            var s = ed.newScore(t, c, inst, time, key, bars = 16); val st = s.parts.flatMapIndexed { p, x -> x.staves.indices.map { p to it } }
+            music.forEachIndexed { i, m -> s = s.fill(st[i].first, st[i].second, m, ids) }; library.create(s, folder); Thread.sleep(20)
+        }
+        work("Minueto em sol", "C. Petzold", listOf("piano"), 1, TimeSig(3, 4), "Barroco", listOf("d5:q g4:e a4:e b4:e c5:e", "d5:q g4:q g4:q", "e5:q c5:e d5:e e5:e f#5:e", "g5:q g4:q g4:q"), listOf("g3:h a3:q", "b3:h.", "c4:h.", "b3:h."))
+        work("Hino à alegria", "L. van Beethoven", listOf("violin", "violin", "viola", "cello"), 2, TimeSig(4, 4), "Quarteto", listOf("f#5:q f#5:q g5:q a5:q", "a5:q g5:q f#5:q e5:q", "d5:q d5:q e5:q f#5:q", "f#5:q. e5:e e5:h"), listOf("d5:h e5:h", "e5:h d5:h", "a4:h b4:q d5:q", "d5:q. c#5:e c#5:h"), listOf("a4:w", "c#4:h a4:h", "f#4:h g4:h", "a4:w"), listOf("d3:w", "a2:h d3:h", "d3:h g2:q b2:q", "a2:w"))
+        work("Canção do mar", "", listOf("soprano", "piano"), -1, TimeSig(6, 8), "", listOf("c5:q. a4:q.", "bb4:e a4:e g4:e f4:q."), listOf("a4+c5:q. f4+a4:q.", "g4+bb4:q. f4+a4:q."), listOf("f2:e c3:e f3:e f2:e c3:e f3:e", "c3:e g3:e bb3:e f2:e c3:e f3:e"))
+        work("Tema para dois", "Rascunho", listOf("flute", "clarinet"), 0, TimeSig(4, 4), "", listOf("e5:q g5:e a5:e b5:h", "c6:q b5:q g5:h"), listOf("f#4:h a4:h", "b4:h a4:h"))
+        work("Estudo em lá menor", "", listOf("guitar"), 0, TimeSig(4, 4), "", listOf("a4:e c5:e e5:e a5:e e5:e c5:e a4:q", "g#4:e b4:e e5:e g#5:e e5:e b4:e g#4:q"))
+        rule.activityRule.scenario.recreate()
+        until(20000) { rule.onAllNodesWithText("Minueto em sol").fetchSemanticsNodes().isNotEmpty() }
+        repeat(20) { until(5000) { true }; Thread.sleep(100) }; shot("a-biblioteca")
+        rule.onNodeWithText("Barroco").performClick(); rule.waitForIdle()
+        rule.onNodeWithText("Minueto em sol").assertExists(); rule.onNodeWithText("Hino à alegria").assertDoesNotExist(); shot("b-pasta")
+        rule.onNodeWithText("Todas").performClick()
+        rule.onNodeWithText("Nova partitura").performClick(); rule.onNodeWithText("Título").performTextInput("Noturno"); rule.onNodeWithText("Compositor").performTextInput("Autor da música")
+        repeat(10) { until(5000) { true }; Thread.sleep(100) }; shot("c-nova"); rule.onNodeWithText("Cancelar").performClick()
+        rule.onNodeWithText("Hino à alegria").performClick()
+        until(20000) { find(rule.activity.window.decorView)?.width?.let { it > 0 } == true }; repeat(10) { until(5000) { true }; Thread.sleep(100) }
+        val view = find(rule.activity.window.decorView)!!; val s = library.list().first { it.title == "Hino à alegria" }.let { library.load(it.id) }
+        val e = Engraver(s).layout().events.getValue(s.bar(0, 0, 0).voices[0][2].id)
+        rule.onNodeWithContentDescription("Selecionar").performClick(); rule.waitForIdle()
+        (view.width / 124f).let { k -> val at = (e.x + 2.6f) * k to (e.heads[0].y + 2) * k; stylus(view, listOf(at, at)) }; shot("d-editor")
+        rule.onNodeWithContentDescription("Articulações").performClick(); shot("e-menu"); rule.onNodeWithText("Acento").performClick()
+        rule.onNodeWithContentDescription("Inserir notas").performClick(); shot("f-inserir")
     }
 
     private fun pad(v: View): TrainingPad? = v as? TrainingPad ?: (v as? ViewGroup)?.let { g -> (0 until g.childCount).firstNotNullOfOrNull { pad(g.getChildAt(it)) } }

@@ -54,10 +54,10 @@ class PagePainter(context: Context) {
 
     companion object {
         private const val FLAGS = Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG
-        const val INK = 0xFF14161C.toInt()
+        const val INK = 0xFF10131F.toInt()
         const val PRINT = 0xFF000000.toInt()
         /** Anotações à mão. */
-        const val NOTE = 0xFF2A6F97.toInt()
-        const val GHOST = 0xFFD5D1C8.toInt()
+        const val NOTE = 0xFF2140C8.toInt()
+        const val GHOST = 0xFFCDD4E0.toInt()
     }
 }
