@@ -38,7 +38,9 @@ import kotlin.math.sin
 @RunWith(RobolectricTestRunner::class)
 @Config(qualifiers = "w1280dp-h800dp-land-xhdpi")
 class AppTest {
-    init { ScoreView.wetInk = false }
+    init { ScoreView.wetInk = false
+        // cada teste ganha pastas novas, mas o FileProvider guarda as do primeiro
+        (androidx.core.content.FileProvider::class.java.getDeclaredField("sCache").apply { isAccessible = true }.get(null) as MutableMap<*, *>).clear() }
     @get:Rule val rule = createAndroidComposeRule<MainActivity>()
     private val library get() = Library(File(rule.activity.filesDir, "scores"))
     private fun saved() = library.list().single().let { library.load(it.id) }
@@ -60,6 +62,9 @@ class AppTest {
 
     /** O relógio da linha principal só anda quando pedido; sem isto os `delay` do app nunca terminam. */
     private fun until(ms: Long, ok: () -> Boolean) = rule.waitUntil(ms) { shadowOf(Looper.getMainLooper()).idleFor(100, TimeUnit.MILLISECONDS); ok() }
+
+    /** O botão da janela, e não o de mesmo nome na tela atrás dela. */
+    private fun last(text: String) = rule.onAllNodesWithText(text).let { it[it.fetchSemanticsNodes().size - 1] }.performClick()
 
     private fun find(v: View): ScoreView? = v as? ScoreView ?: (v as? ViewGroup)?.let { g -> (0 until g.childCount).firstNotNullOfOrNull { find(g.getChildAt(it)) } }
 
@@ -230,14 +235,46 @@ class AppTest {
         val i = androidx.core.content.IntentCompat.getParcelableExtra(sent!!, android.content.Intent.EXTRA_INTENT, android.content.Intent::class.java)!!
         val uri = androidx.core.content.IntentCompat.getParcelableExtra(i, android.content.Intent.EXTRA_STREAM, android.net.Uri::class.java)!!
         assertEquals("application/vnd.recordare.musicxml+xml", i.type); assertEquals("Ensaio.musicxml", uri.lastPathSegment)
-        // o mesmo arquivo, vindo de outro aparelho, abre como partitura nova
+        // o mesmo arquivo, vindo de outro aparelho: o app avisa que a música já está aqui
         rule.runOnUiThread { rule.activity.onNewIntent(android.content.Intent(android.content.Intent.ACTION_VIEW, uri)) }
+        until(30000) { rule.onAllNodesWithText("Uma partitura repetida").fetchSemanticsNodes().isNotEmpty() }; rule.onNodeWithText("Mesma música.").assertExists(); rule.onNodeWithText("Pular").assertIsSelected(); shot("n-repetida")
+        assertEquals(1, library.list().size); rule.onNodeWithText("Manter as duas").performClick(); last("Importar")
         until(30000) { library.list().size == 2 }; val got = library.list().first { it.id != id }.let { library.load(it.id) }
         assertEquals(69, got.bar(0, 0, 0).voices[0][0].notes[0].pitch.midi); assertEquals(Jump.DS_FINE, got.measures[0].jump); assertTrue(got.measures[0].fine)
         val zip = File(rule.activity.cacheDir, "tudo.zip").also { f -> f.outputStream().use(library::pack) }
         rule.runOnUiThread { rule.activity.onNewIntent(android.content.Intent(android.content.Intent.ACTION_SEND).putExtra(android.content.Intent.EXTRA_STREAM, android.net.Uri.fromFile(zip))) }
-        until(30000) { rule.onAllNodesWithText("2 partituras importadas.").fetchSemanticsNodes().isNotEmpty() }; assertEquals(4, library.list().size)
-        rule.onNodeWithText("Entendi").performClick(); rule.onNodeWithText("Levar tudo para outro aparelho").assertExists(); shot("n-biblioteca")
+        until(30000) { rule.onAllNodesWithText("2 partituras repetidas").fetchSemanticsNodes().isNotEmpty() }; rule.onAllNodesWithText("Manter as duas")[0].performClick(); shot("o-repetidas"); last("Importar")
+        until(30000) { rule.onAllNodesWithText("2 partituras importadas.").fetchSemanticsNodes().isNotEmpty() }; assertEquals(setOf("Ensaio", "Ensaio (2)", "Ensaio (3)", "Ensaio (4)"), library.list().map { it.title }.toSet())
+        rule.onNodeWithText("Entendi").performClick(); rule.onNodeWithText("Levar tudo para outro aparelho").assertExists(); shot("p-biblioteca")
+    }
+
+    /** Pasta com muitas partituras: enviar, trocar o que mudou e pegar várias de uma vez. */
+    @Test fun `enviar para uma pasta e importar varias, com repetidas`() {
+        val ids = Ids(); val ed = Edits(ids); fun new(title: String, notes: String) = ed.newScore(title, "", listOf("flute"), bars = 4).fill(0, 0, listOf(notes), ids)
+        val valsa = library.create(new("Valsa", "c5:q d5:q")); library.create(new("Choro", "e5:q")); library.create(new("Samba", "g5:q"))
+        // a pasta já tem a Valsa antiga e o mesmo Choro
+        val dir = File(rule.activity.cacheDir, "pasta").apply { mkdirs() }
+        fun put(name: String, s: Score) = File(dir, "$name.musicxml").also { it.writeBytes(Library.xml(s)) }.let { android.net.Uri.fromFile(it) }
+        val old = put("Valsa", new("Valsa", "c5:q")); val same = put("Choro", library.list().first { it.title == "Choro" }.let { library.load(it.id) }); val fresh = put("Baião", new("Baião", "a5:q"))
+        fun choose(vararg uris: android.net.Uri) { val i = shadowOf(rule.activity).nextStartedActivityForResult
+            rule.runOnUiThread { shadowOf(rule.activity).receiveResult(i.intent, android.app.Activity.RESULT_OK, android.content.Intent().apply { clipData = android.content.ClipData.newRawUri("", uris[0]).apply { uris.drop(1).forEach { addItem(android.content.ClipData.Item(it)) } } }) } }
+        fun wait(t: String) = until(30000) { rule.onAllNodesWithText(t).fetchSemanticsNodes().isNotEmpty() }
+        rule.activityRule.scenario.recreate(); wait("Enviar partituras ao Drive")
+        rule.onNodeWithText("Enviar partituras ao Drive").performClick(); rule.onNodeWithText("3 escolhidas").assertExists(); shot("q-enviar")
+        rule.onNodeWithText("Enviar").performClick(); rule.waitForIdle(); choose(old, same); wait("2 partituras repetidas")
+        rule.onNodeWithText("Mesma música.").assertExists(); rule.onNodeWithText("Mesmo título, música diferente.").assertExists(); shot("r-enviar-repetidas")
+        rule.onAllNodesWithText("Substituir")[if (library.list().map { it.title }.let { it.indexOf("Valsa") < it.indexOf("Choro") }) 1 else 2].performClick(); rule.onNodeWithText("Enviar").performClick()
+        wait("1 arquivo substituído na pasta, 1 repetida pulada.")
+        assertEquals(2, Library.read(File(dir, "Valsa.musicxml").readBytes(), "").first.single().score.bar(0, 0, 0).voices[0].count { it.notes.isNotEmpty() })
+        val i = androidx.core.content.IntentCompat.getParcelableExtra(shadowOf(rule.activity).nextStartedActivity, android.content.Intent.EXTRA_INTENT, android.content.Intent::class.java)!!
+        assertEquals("Samba.musicxml", i.clipData!!.getItemAt(0).uri.lastPathSegment); assertEquals(1, i.clipData!!.itemCount)
+        // a Valsa muda na pasta e volta com o Baião novo; o Choro continua igual
+        rule.onNodeWithText("Entendi").performClick(); put("Valsa", new("Valsa", "c5:q d5:q e5:q"))
+        rule.onNodeWithText("Importar").performClick(); rule.waitForIdle(); choose(old, same, fresh); wait("2 partituras repetidas"); rule.onAllNodesWithText("Substituir")[1].performClick(); shot("s-importar-repetidas")
+        last("Importar")
+        wait("1 partitura importada, 1 substituída, 1 repetida pulada.")
+        assertEquals(3, library.load(valsa).bar(0, 0, 0).voices[0].count { it.notes.isNotEmpty() }); assertEquals(2, library.loadVersion(library.versions(valsa).single()).bar(0, 0, 0).voices[0].size)
+        assertEquals(setOf("Valsa", "Choro", "Samba", "Baião"), library.list().map { it.title }.toSet())
     }
 
     private fun pad(v: View): TrainingPad? = v as? TrainingPad ?: (v as? ViewGroup)?.let { g -> (0 until g.childCount).firstNotNullOfOrNull { pad(g.getChildAt(it)) } }

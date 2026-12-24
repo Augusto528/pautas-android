@@ -22,11 +22,10 @@ import androidx.core.content.IntentCompat
 import app.pautas.core.io.Library
 import app.pautas.core.recognition.HandStore
 import app.pautas.ui.EditorScreen
+import app.pautas.ui.ImportFlow
 import app.pautas.ui.LibraryScreen
 import app.pautas.ui.PautasTheme
 import app.pautas.ui.TrainingScreen
-import app.pautas.ui.import
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.withContext
@@ -52,10 +51,11 @@ class MainActivity : ComponentActivity() {
                 val hand = remember { HandStore(File(filesDir, "letra")) }
                 LaunchedEffect(Unit) { withContext(Dispatchers.Default) { runCatching { hand.refresh() }.onFailure { Log.e("Pautas", "refazer o ajuste", it) } } }
                 var notice by remember { mutableStateOf<String?>(null) }
-                LaunchedEffect(Unit) { for (uri in incoming) {
-                    try { withContext(Dispatchers.IO) { import(this@MainActivity, uri, library, "") }.let { a -> notice = a.notice; open = a.open; reload++ } }
-                    catch (e: Exception) { if (e is CancellationException) throw e; Log.e("Pautas", "abrir arquivo", e); notice = "Não foi possível importar: ${e.message}" }
-                } }
+                var arriving by remember { mutableStateOf<Uri?>(null) }
+                val free = remember { Channel<Unit>(Channel.CONFLATED) }
+                // fecha a partitura aberta antes: ela pode ser a que vai ser substituída
+                LaunchedEffect(Unit) { for (uri in incoming) { open = null; arriving = uri; free.receive() } }
+                arriving?.let { ImportFlow(library, listOf(it), "") { a -> arriving = null; notice = a.notice; open = a.open; reload++; free.trySend(Unit) } }
                 notice?.let { AlertDialog({ notice = null }, { Button({ notice = null }) { Text("Entendi") } }, text = { Text(it) }) }
                 open?.let { EditorScreen(library, it) { open = null } } ?: if (training) TrainingScreen(hand) { training = false } else key(reload) { LibraryScreen(library, { training = true }) { open = it } }
             }

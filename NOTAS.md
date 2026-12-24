@@ -1,5 +1,3 @@
-Reconheci errado: depois de escrever, diga o que era. O app corrige na hora e guarda o desenho em Treinar com minha letra.
-As cifras tocam na reprodução, e a partitura inteira pode ser transposta, com cifras e armaduras.
-Segno, coda, Fine, D.C. e D.S., além das repetições e casas. Contagem antes de tocar e reprodução só do trecho selecionado.
-Compartilhe o PDF direto por WhatsApp ou e-mail. Leve todas as partituras para outro tablet ou iPad num arquivo só.
-Amostras da sua letra exportadas antes podem ser lidas de volta.
+Guarde todas as partituras numa pasta do Google Drive e pegue as que quiser em qualquer aparelho.
+Enviar partituras ao Drive: escolha quais, uma por arquivo. Importar agora aceita vários arquivos de uma vez.
+Repetidas: ao enviar e ao importar, o app mostra as partituras repetidas e pergunta se deve pular, substituir ou manter as duas. Substituir na biblioteca guarda a anterior em Versões.

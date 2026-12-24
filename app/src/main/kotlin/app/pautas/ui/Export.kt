@@ -13,7 +13,6 @@ import android.print.PrintAttributes
 import android.print.PrintDocumentAdapter
 import android.print.PrintDocumentInfo
 import android.print.PrintManager
-import android.provider.OpenableColumns
 import android.util.Log
 import androidx.core.content.FileProvider
 import app.pautas.audio.SoundFont
@@ -47,18 +46,19 @@ fun export(context: Context, uri: Uri, kind: Export, score: Score, only: Int?, i
 /** Nome de arquivo da partitura ou da parte avulsa. */
 fun fileName(score: Score, kind: Export, only: Int?) = (score.title.ifBlank { "Partitura" } + (only?.takeIf { kind == Export.PDF }?.let { " - ${score.parts[it].name}" } ?: "")).replace(Regex("[\\\\/:*?\"<>|\\p{Cntrl}]"), "_").take(80) + ".${kind.ext}"
 
-/** Prepara o arquivo numa pasta temporária do app; [send] o entrega. */
-fun prepare(context: Context, name: String, block: (OutputStream) -> Unit): File {
+/** Prepara os arquivos numa pasta temporária do app; [send] os entrega. */
+fun prepare(context: Context, files: List<Pair<String, (OutputStream) -> Unit>>): List<File> {
     val dir = File(context.cacheDir, "share").apply { deleteRecursively(); mkdirs() }
-    return File(dir, name).also { f -> f.outputStream().use(block) }
+    return files.map { (name, block) -> File(dir, name).also { f -> f.outputStream().use(block) } }
 }
 
-/** Abre a lista do Android com WhatsApp, e-mail e os outros apps que recebem arquivos. */
-fun send(context: Context, file: File, mime: String) {
-    val uri = FileProvider.getUriForFile(context, "${context.packageName}.files", file)
-    val i = Intent(Intent.ACTION_SEND).setType(mime).putExtra(Intent.EXTRA_STREAM, uri).putExtra(Intent.EXTRA_SUBJECT, file.nameWithoutExtension).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-    i.clipData = ClipData.newRawUri(file.name, uri)
-    context.startActivity(Intent.createChooser(i, "Compartilhar ${file.name}"))
+/** Abre a lista do Android com Drive, WhatsApp, e-mail e os outros apps que recebem arquivos. */
+fun send(context: Context, files: List<File>, mime: String) {
+    val uris = files.map { FileProvider.getUriForFile(context, "${context.packageName}.files", it) }
+    val i = if (uris.size == 1) Intent(Intent.ACTION_SEND).putExtra(Intent.EXTRA_STREAM, uris[0]).putExtra(Intent.EXTRA_SUBJECT, files[0].nameWithoutExtension)
+        else Intent(Intent.ACTION_SEND_MULTIPLE).putParcelableArrayListExtra(Intent.EXTRA_STREAM, ArrayList(uris))
+    i.setType(mime).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION).clipData = ClipData.newRawUri(files[0].name, uris[0]).apply { uris.drop(1).forEach { addItem(ClipData.Item(it)) } }
+    context.startActivity(Intent.createChooser(i, "Compartilhar ${if (files.size == 1) files[0].name else "${files.size} partituras"}"))
 }
 
 fun write(context: Context, out: OutputStream, kind: Export, score: Score, only: Int?, ids: () -> Long, chords: Boolean, progress: (Float) -> Unit) {
@@ -104,27 +104,3 @@ private fun pdf(context: Context, score: Score, only: Int?, out: OutputStream) {
         doc.writeTo(out)
     } finally { doc.close() }
 }
-
-/** O que chegou de um arquivo: a partitura a abrir, quando é uma só, e o que dizer a quem importou. */
-class Arrival(val open: String?, val notice: String?)
-
-/** Importa para a biblioteca .musicxml, .xml, .mxl, .mid, .pautas ou um .zip com várias partituras. */
-fun import(context: Context, uri: Uri, library: Library, folder: String): Arrival {
-    val name = context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { if (it.moveToFirst()) it.getString(0) else null } ?: "Importada"
-    val data = context.contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: throw IOException("Não foi possível ler o arquivo")
-    var n = 0L; val ids = { ++n }
-    val title = name.substringBeforeLast('.')
-    val head = data.copyOf(minOf(64, data.size)).decodeToString().trimStart('\uFEFF', ' ', '\n', '\r', '\t')
-    if (Library.isPack(data)) library.unpack(data).let { (n, w) ->
-        if (n == 0) throw IOException("nenhuma partitura do arquivo pôde ser lida")
-        return Arrival(null, (if (n == 1) "Uma partitura importada." else "$n partituras importadas.") + remarks(w))
-    }
-    val (score, warnings) = when {
-        head.startsWith("MThd") -> Midi.read(data, title, ids) to emptyList()
-        head.startsWith("{") -> Library.decode(data.decodeToString()) to emptyList()
-        else -> MusicXml.read(data, ids).let { r -> (if (r.score.title.isBlank()) r.score.copy(title = title) else r.score) to r.warnings }
-    }
-    return Arrival(library.create(score, folder), if (warnings.isEmpty()) null else "Partitura importada, com ressalvas:" + remarks(warnings))
-}
-
-private fun remarks(l: List<String>) = if (l.isEmpty()) "" else "\n\n" + l.take(12).joinToString("\n") { "• $it" } + if (l.size > 12) "\n• e mais ${l.size - 12}" else ""

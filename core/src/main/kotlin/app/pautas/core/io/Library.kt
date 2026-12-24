@@ -12,6 +12,9 @@ import java.util.UUID
 @Serializable
 data class ScoreInfo(val id: String, val title: String, val composer: String = "", val folder: String = "", val modified: Long = 0, val parts: List<String> = emptyList())
 
+/** Partitura lida de um arquivo, ainda fora da biblioteca, com as ressalvas da leitura. */
+class Found(val score: Score, val folder: String = "", val warnings: List<String> = emptyList())
+
 class Version(val file: File, val time: Long, val name: String)
 
 /**
@@ -61,26 +64,12 @@ class Library(private val root: File) {
 
     /** Todas as partituras em MusicXML, uma por arquivo, nas pastas em que estão: o formato que o Pautas de outro aparelho lê. */
     fun pack(out: java.io.OutputStream) = java.util.zip.ZipOutputStream(out).use { z ->
-        val names = HashSet<String>()
-        fun safe(t: String, other: String) = t.replace(Regex("[\\\\/:*?\"<>|\\p{Cntrl}]"), "_").trim(' ', '.').take(80).ifEmpty { other }
-        for (i in list()) { val s = load(i.id); var n = maxId(s)
-            val path = (if (i.folder.isEmpty()) "" else safe(i.folder, "Pasta") + "/") + safe(s.title, "Partitura")
-            val name = generateSequence(1) { it + 1 }.map { if (it == 1) path else "$path ($it)" }.first { names.add(it.lowercase()) }
-            z.putNextEntry(java.util.zip.ZipEntry("$name.musicxml")); z.write(MusicXml.write(s) { ++n }.toByteArray()); z.closeEntry() }
+        val names = FileNames()
+        for (i in list()) { val s = load(i.id); z.putNextEntry(java.util.zip.ZipEntry("${names.next(s.title, i.folder)}.musicxml")); z.write(xml(s)); z.closeEntry() }
     }
 
-    /** Acrescenta as partituras de um arquivo de [pack], sem tocar nas que já existem. Devolve quantas entraram e o que ficou de fora. */
-    fun unpack(data: ByteArray): Pair<Int, List<String>> {
-        var n = 0; val warnings = mutableListOf<String>()
-        MusicXml.entries(data).filter { (k, _) -> isScore(k) }.forEach { (name, d) ->
-            val title = name.substringAfterLast('/').substringBeforeLast('.')
-            try { var id = 0L; val r = MusicXml.read(d) { ++id }
-                create(if (r.score.title.isBlank()) r.score.copy(title = title) else r.score, name.substringBeforeLast('/', "").substringAfterLast('/')); n++
-                warnings += r.warnings.map { "$title: $it" }
-            } catch (e: IOException) { warnings += "$title: ${e.message}" } catch (e: RuntimeException) { warnings += "$title: arquivo ilegível" }
-        }
-        return n to warnings
-    }
+    /** Põe [score] no lugar da partitura [id]; a anterior fica nas versões dela. */
+    fun replace(id: String, score: Score) { saveVersion(id, "Antes de substituir"); save(id, score) }
 
     private fun write(f: File, text: String, backup: Boolean = false) {
         val tmp = File(f.path + ".tmp")
@@ -95,6 +84,27 @@ class Library(private val root: File) {
 
         /** Zip com várias partituras, e não um .mxl, que é uma só compactada. */
         fun isPack(data: ByteArray) = data.size > 2 && data[0] == 'P'.code.toByte() && data[1] == 'K'.code.toByte() && MusicXml.entries(data).let { "META-INF/container.xml" !in it && it.keys.any(::isScore) }
+
+        fun xml(s: Score): ByteArray { var n = maxId(s); return MusicXml.write(s) { ++n }.toByteArray() }
+
+        /** Lê .musicxml, .xml, .mxl, .mid, .pautas ou um zip com várias partituras; devolve também o que ficou de fora do zip. */
+        fun read(data: ByteArray, title: String): Pair<List<Found>, List<String>> {
+            var n = 0L; val ids = { ++n }
+            fun xml(d: ByteArray, title: String, folder: String = "") = MusicXml.read(d, ids).let { r -> Found(if (r.score.title.isBlank()) r.score.copy(title = title) else r.score, folder, r.warnings) }
+            val head = data.copyOf(minOf(64, data.size)).decodeToString().trimStart('\uFEFF', ' ', '\n', '\r', '\t')
+            if (isPack(data)) {
+                val out = mutableListOf<String>()
+                return MusicXml.entries(data).filter { (k, _) -> isScore(k) }.mapNotNull { (path, d) -> n = 0
+                    val name = path.substringAfterLast('/').substringBeforeLast('.')
+                    try { xml(d, name, path.substringBeforeLast('/', "").substringAfterLast('/')) } catch (e: IOException) { out += "$name: ${e.message}"; null } catch (e: RuntimeException) { out += "$name: arquivo ilegível"; null }
+                } to out
+            }
+            return listOf(when {
+                head.startsWith("MThd") -> Found(Midi.read(data, title, ids))
+                head.startsWith("{") -> Found(decode(data.decodeToString()))
+                else -> xml(data, title)
+            }) to emptyList()
+        }
 
         fun encode(s: Score): String = json.encodeToString(s)
 
