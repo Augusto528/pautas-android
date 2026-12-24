@@ -140,7 +140,8 @@ class DeviceTest {
         for (i in 1..20) { if (!printing()) break; SystemClock.sleep(500) }
         SystemClock.sleep(1000); rule.onNodeWithContentDescription("Voltar").performClick()
         rule.waitUntil(10000) { rule.onAllNodesWithText("Continuar").fetchSemanticsNodes().isNotEmpty() }
-        SystemClock.sleep(1500); shot("9-biblioteca")
+        rule.waitUntil(10000) { rule.onAllNodesWithContentDescription("Começo de Prelúdio").fetchSemanticsNodes().isNotEmpty() }
+        rule.waitForIdle(); SystemClock.sleep(1000); shot("9-biblioteca")
     }
 
     /** Quanto demora no aparelho um ajuste à letra com uma rodada completa de exercícios. */

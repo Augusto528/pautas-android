@@ -18,10 +18,10 @@ for f in glob.glob("app/build/outputs/androidTest-results/connected/**/TEST-*.xm
     for t in E.parse(f).iter("testcase"):
         for x in t.iter("failure"): print("FALHOU", t.get("name"), "\n".join(x.text.splitlines()[:25]))
 P
-  adb logcat -d -s PautasTest AndroidRuntime
+  adb logcat -d -s PautasTest Pautas AndroidRuntime
   exit 1
 }
-adb logcat -d -s PautasTest
+adb logcat -d -s PautasTest Pautas
 
 # O APK de distribuição é reduzido pelo R8. Instala uma versão antiga dele, escreve, atualiza pelo próprio app
 # (um servidor local faz o papel do GitHub) e confere que a partitura continua lá e toca.

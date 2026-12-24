@@ -165,7 +165,7 @@ class AppTest {
         work("Estudo em lá menor", "", listOf("guitar"), 0, TimeSig(4, 4), "", listOf("a4:e c5:e e5:e a5:e e5:e c5:e a4:q", "g#4:e b4:e e5:e g#5:e e5:e b4:e g#4:q"))
         rule.activityRule.scenario.recreate()
         until(20000) { rule.onAllNodesWithText("Minueto em sol").fetchSemanticsNodes().isNotEmpty() }
-        repeat(20) { until(5000) { true }; Thread.sleep(100) }; shot("a-biblioteca")
+        until(20000) { rule.onAllNodesWithContentDescription("Começo de ", substring = true).fetchSemanticsNodes().size >= 4 }; shot("a-biblioteca")
         rule.onNodeWithText("Barroco").performClick(); rule.waitForIdle()
         rule.onNodeWithText("Minueto em sol").assertExists(); rule.onNodeWithText("Hino à alegria").assertDoesNotExist(); shot("b-pasta")
         rule.onNodeWithText("Todas").performClick()

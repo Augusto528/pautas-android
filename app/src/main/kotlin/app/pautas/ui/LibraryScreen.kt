@@ -191,14 +191,15 @@ private fun Music(library: Library, s: ScoreInfo, w: Float, h: Float, modifier: 
     val context = LocalContext.current
     BoxWithConstraints(modifier.aspectRatio(w / h)) {
         val px = constraints.maxWidth; val key = "${s.id} ${s.modified} $px $w"
-        val image by produceState(thumbs[key], key) { if (value == null) value = withContext(engraving) { try {
+        // chave nova, estado novo: o produceState guardaria a miniatura anterior
+        val image by key(key) { produceState(thumbs[key]) { if (value == null) value = withContext(engraving) { try {
             // shortcut: grava a partitura inteira para mostrar o começo; cortar os compassos se uma biblioteca de obras longas demorar
             val l = Engraver(library.load(s.id)).layout(); val page = l.pages[0]; val b = Bitmap.createBitmap(px, (px * h / w).toInt(), Bitmap.Config.ARGB_8888)
             android.graphics.Canvas(b).run { scale(px / w, px / w); val y = l.systems.firstOrNull()?.staves?.firstOrNull()?.y ?: 0f
                 translate(-4f, 7.5f - y); PagePainter(context).draw(this, page.prims.filter { it !is app.pautas.core.layout.Text || it.y > y - 6 }) }     // sem o título, que já vem embaixo
             b.asImageBitmap().also { thumbs.put(key, it) }
-        } catch (e: Exception) { Log.w("Pautas", "miniatura de ${s.id}", e); null } } }
-        image?.let { Image(it, null, Modifier.fillMaxSize()) }
+        } catch (e: Exception) { Log.w("Pautas", "miniatura de ${s.id}", e); null } } } }
+        image?.let { Image(it, "Começo de ${s.title}", Modifier.fillMaxSize()) }
     }
 }
 
