@@ -13,6 +13,15 @@ import javax.xml.parsers.DocumentBuilderFactory
 object MusicXml {
     // ------------------------------------------------------------ exportação
 
+    private val KINDS = linkedMapOf("" to "major", "m" to "minor", "7" to "dominant", "7M" to "major-seventh", "m7" to "minor-seventh", "°" to "diminished", "°7" to "diminished-seventh", "+" to "augmented", "+7" to "augmented-seventh",
+        "m7b5" to "half-diminished", "m(7M)" to "major-minor", "6" to "major-sixth", "m6" to "minor-sixth", "9" to "dominant-ninth", "7M(9)" to "major-ninth", "m9" to "minor-ninth", "11" to "dominant-11th", "m11" to "minor-11th", "13" to "dominant-13th", "sus2" to "suspended-second", "sus4" to "suspended-fourth", "5" to "power")
+
+    private fun harmony(staff: Int, text: String): String {
+        val (root, kind, bass) = Chords.parts(text)!!
+        fun note(tag: String, s: String) = Chords.pitch(s).let { p -> "<$tag><$tag-step>${s[0]}</$tag-step>${if (p.alter != 0) "<$tag-alter>${p.alter}</$tag-alter>" else ""}</$tag>" }
+        return "<harmony>${note("root", root)}<kind text=\"$kind\">${KINDS[kind] ?: "other"}</kind>${bass?.let { note("bass", it) } ?: ""}<staff>${staff + 1}</staff></harmony>"
+    }
+
     private fun clef(staff: Int, c: Clef) = "<clef number=\"${staff + 1}\"><sign>${c.sign.xml}</sign>${if (c.sign == Sign.PERCUSSION) "" else "<line>${c.line}</line>"}${if (c.octave != 0) "<clef-octave-change>${c.octave}</clef-octave-change>" else ""}</clef>"
 
     fun write(source: Score, ids: () -> Long): String {
@@ -72,11 +81,11 @@ object MusicXml {
                 val cap = score.capacity(m)
                 var back = 0
                 part.staves.forEachIndexed { si, st ->
-                    // claves no meio: avança até cada uma e volta ao início antes das notas da pauta
-                    st.bars[m].changes.takeIf { it.isNotEmpty() }?.let { cs ->
+                    // claves no meio e cifras: avança até cada uma e volta ao início antes das notas da pauta
+                    (st.bars[m].changes.map { it.tick to "<attributes>${clef(si, it.clef)}</attributes>" } + st.bars[m].chords.map { it.tick to harmony(si, it.text) }).sortedBy { it.first }.takeIf { it.isNotEmpty() }?.let { cs ->
                         if (back > 0) l("<backup><duration>$back</duration></backup>")
                         var at = 0
-                        for (c in cs) { l("<forward><duration>${c.tick - at}</duration></forward>"); at = c.tick; l("<attributes>${clef(si, c.clef)}</attributes>") }
+                        for ((tick, xml) in cs) { if (tick > at) l("<forward><duration>${tick - at}</duration></forward>"); at = tick; l(xml) }
                         back = at
                     }
                     st.bars[m].voices.forEachIndexed voices@{ vi, v ->
@@ -252,7 +261,7 @@ object MusicXml {
                 var last: Pair<VoiceBuf, Int>? = null
                 val lastId = arrayOfNulls<Long>(nStaves)
                 val graces = HashMap<String, MutableList<Pitch>>()
-                val middle = List(nStaves) { java.util.TreeMap<Int, Clef>() }
+                val middle = List(nStaves) { java.util.TreeMap<Int, Clef>() }; val chords = List(nStaves) { java.util.TreeMap<Int, String>() }
                 for (c in me?.kids().orEmpty()) when (c.tagName) {
                     "attributes" -> {
                         c.int("divisions")?.let { div = it.coerceAtLeast(1) }
@@ -277,6 +286,7 @@ object MusicXml {
                             else middle[s][cur] = cl
                         }
                     }
+                    "harmony" -> chord(c)?.let { t -> chords[((c.int("staff") ?: 1) - 1).coerceIn(0, nStaves - 1)][(cur + Math.round((c.str("offset")?.toDoubleOrNull() ?: 0.0) * TPQ / div).toInt()).coerceAtLeast(0)] = t } ?: run { if (c.str("kind") != "none") warn += "Cifra não reconhecida no compasso ${mi + 1}" }
                     "backup" -> cur = (cur - ticks(c, div)).coerceAtLeast(0)
                     "forward" -> { cur += ticks(c, div); maxAt = maxOf(maxAt, cur) }
                     "sound" -> c.getAttribute("tempo").toDoubleOrNull()?.let { setTempo(mi, it) }
@@ -386,11 +396,20 @@ object MusicXml {
                     if (vs.size > 4) warn += "Mais de quatro vozes no compasso ${mi + 1}"
                     // clave escrita na barra final já é a do compasso seguinte
                     val full = measures[mi].length ?: cap; val (inside, next) = middle[s].entries.partition { it.key < full }
-                    staves[s] += Bar(vs.take(4).ifEmpty { listOf(emptyList()) }, clefPending[s], inside.map { ClefChange(it.key, it.value) }); clefPending[s] = next.lastOrNull()?.value
+                    staves[s] += Bar(vs.take(4).ifEmpty { listOf(emptyList()) }, clefPending[s], inside.map { ClefChange(it.key, it.value) }, chords[s].filter { it.key < full }.map { ChordAt(it.key, it.value) }); clefPending[s] = next.lastOrNull()?.value
                 }
             }
             return Part(ids(), inst.id, name.ifBlank { inst.label }, staves.mapIndexed { i, b -> Staff(clef0[i] ?: inst.clefs.getOrElse(i) { inst.clefs[0] }, b, spans[i]) },
                 volume = ((def?.int("midi-instrument", "volume") ?: 80) / 100f).coerceIn(0f, 1f), pan = ((def?.int("midi-instrument", "pan") ?: 0) / 180f + .5f).coerceIn(0f, 1f))
+        }
+
+        /** O texto que o programa mostrava ou, sem ele, o do tipo do acorde. */
+        private fun chord(e: Element): String? {
+            fun note(a: String, b: String, c: String) = e.str(a, b)?.let { s -> s + (e.str(a, c)?.toDoubleOrNull()?.toInt() ?: 0).let { if (it < 0) "b".repeat(-it) else "#".repeat(it) } }
+            val root = note("root", "root-step", "root-alter") ?: return null; val bass = note("bass", "bass-step", "bass-alter")?.let { "/$it" } ?: ""
+            e.kid("kind")?.getAttribute("text")?.let { t -> Chords.clean(root + t + bass)?.let { if (t.isNotEmpty()) return it } }
+            val more = e.kids("degree").filter { it.str("degree-type") != "subtract" }.mapNotNull { d -> d.int("degree-value")?.let { v -> when (d.int("degree-alter") ?: 0) { 0 -> ""; 1 -> "#"; else -> "b" } + v } }
+            return KINDS.entries.firstOrNull { it.value == e.str("kind") }?.let { Chords.clean(root + it.key + (if (more.isEmpty()) "" else more.joinToString(",", "(", ")")) + bass) }
         }
 
         private fun fit(evs: List<Event>, cap: Int, m: Int): List<Event> {

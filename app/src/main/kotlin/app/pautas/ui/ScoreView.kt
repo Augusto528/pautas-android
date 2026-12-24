@@ -63,7 +63,7 @@ class ScoreView(context: Context, private val model: EditorModel) : FrameLayout(
 
     /** Chamado pela tela quando o estado observado muda. */
     fun update(d: Doc?) {
-        if (d !== doc) { doc = d; pictures.clear(); if (d?.score === model.score) drying.clear(); if (scale == 0f) fit() else clamp() }
+        if (d !== doc) { doc = d; pictures.clear(); if (d?.score === model.score) drying.clear(); if (scale == 0f) fit() else clamp(); if (model.grew && d?.score === model.score) { model.grew = false; showEnd() } }
         invalidate()
     }
 
@@ -120,6 +120,7 @@ class ScoreView(context: Context, private val model: EditorModel) : FrameLayout(
             for (s in model.pending) if (s.page == i) drawInk(c, s.stroke, INK)
             for (s in drying) if (s.page == i) drawInk(c, s.stroke, PagePainter.NOTE)
             for (s in model.rejected) if (s.page == i) drawInk(c, s.stroke, REJECT)
+            plus(i)?.let { (x, y) -> drawPlus(c, x, y) }
             overlay(c, i)
             head?.let { drawHead(c, d, i, it) }
             c.restore()
@@ -127,6 +128,30 @@ class ScoreView(context: Context, private val model: EditorModel) : FrameLayout(
         c.restore()
         if (model.playing) postInvalidateOnAnimation()
     }
+
+    // ---------------------------------------------------------------- "+" no fim da partitura
+
+    /** Centro do botão, na margem à direita da última barra; nulo se ela não está na página [page]. */
+    private fun plus(page: Int): Pair<Float, Float>? {
+        val l = doc?.layout ?: return null; val s = l.systems.lastOrNull()?.takeIf { it.page == page } ?: return null
+        return min(s.measures.last().x1 + 2.6f, l.pages[page].w - 2f) to s.staves.first().y + 2
+    }
+
+    private fun drawPlus(c: Canvas, x: Float, y: Float) {
+        lasso.strokeWidth = .16f
+        c.drawCircle(x, y, 1.5f, selPaint); c.drawCircle(x, y, 1.5f, lasso)
+        lasso.strokeWidth = .26f; c.drawLine(x - .75f, y, x + .75f, y, lasso); c.drawLine(x, y - .75f, x, y + .75f, lasso); lasso.strokeWidth = .12f
+    }
+
+    /** Toque no "+": quatro compassos no fim ou, se [long], pergunta quantos. */
+    private fun grow(p: Pt, long: Boolean): Boolean {
+        val (x, y) = plus(p.page) ?: return false; val r = max(1.8f, 24 * density / scale)
+        if (abs(p.x - x) > r || abs(p.y - y) > r || doc?.score !== model.score) return false
+        if (long) model.askMeasures = true else model.addMeasures(4)
+        return true
+    }
+
+    private fun showEnd() { val s = doc!!.layout.systems.last(); val b = (s.page * stride + s.bottom + 3) * scale + ty; if (b > height) { ty -= b - height; clamp() } }
 
     private fun drawInk(c: Canvas, s: Stroke, color: Int) {
         inkPaint.color = color; inkPaint.strokeWidth = 2.2f * density / scale
@@ -203,7 +228,8 @@ class ScoreView(context: Context, private val model: EditorModel) : FrameLayout(
             scroller.fling(tx.toInt(), ty.toInt(), vx.toInt(), vy.toInt(), min(g, (width - p.w * scale).toInt() - g), max(g, 0), (height - stride * scale * doc!!.layout.pages.size).toInt() - g, g)
             postInvalidateOnAnimation(); return true
         }
-        override fun onSingleTapUp(e: MotionEvent): Boolean { tapped(Pt(e.x, e.y), model.tool); return true }
+        override fun onLongPress(e: MotionEvent) { grow(Pt(e.x, e.y), true) }
+        override fun onSingleTapUp(e: MotionEvent): Boolean { if (!grow(Pt(e.x, e.y), false)) tapped(Pt(e.x, e.y), model.tool) else performClick(); return true }
         override fun onDoubleTap(e: MotionEvent): Boolean { Pt(e.x, e.y).let { if (model.tool != Tool.INSERT) model.selectMeasure(it.page, it.x, it.y) }; return true }
     })
 
@@ -314,9 +340,10 @@ class ScoreView(context: Context, private val model: EditorModel) : FrameLayout(
         val a = start!!; val p = Pt(e.getX(i), e.getY(i))
         lastPen = e.eventTime
         val tap = abs(a.x - p.x) + abs(a.y - p.y) < .6f
+        if (tap && dragging == null && (mode != Tool.PEN && mode != Tool.ANNOTATE || xs.max() - xs.min() < .6f && ys.max() - ys.min() < .6f) && grow(p, e.eventTime - e.downTime > 500)) { performClick(); return cancelPen(e) }
         when (mode) {
-            // toque da caneta em cima de uma clave, sem nada por reconhecer: é para mudá-la, não um ponto
-            Tool.PEN -> if (tap && model.pending.isEmpty() && xs.max() - xs.min() < .6f && ys.max() - ys.min() < .6f && model.openClef(p.page, p.x, p.y)) return cancelPen(e) else {
+            // toque da caneta em cima de uma clave ou cifra, sem nada por reconhecer: é para mudá-la, não um ponto
+            Tool.PEN -> if (tap && model.pending.isEmpty() && xs.max() - xs.min() < .6f && ys.max() - ys.min() < .6f && model.openSign(p.page, p.x, p.y)) return cancelPen(e) else {
                 add(e.getX(i), e.getY(i))
                 stroke?.let { wet?.finishStroke(e, penId, it) }
                 model.penEnd(PageStroke(a.page, Stroke(xs.toFloatArray(), ys.toFloatArray())))

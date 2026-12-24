@@ -131,6 +131,16 @@ class DeviceTest {
         rule.onNodeWithContentDescription("Desfazer").performClick()
         rule.onNodeWithContentDescription("Desfazer").performClick()
         rule.waitUntil(5000) { voice().isEmpty() }
+        // cifra escrita à mão acima da pauta e o "+" que continua a partitura
+        rule.onNodeWithContentDescription("Escrever").performClick(); rule.waitForIdle(); SystemClock.sleep(500)
+        val h = l.systems[0].measures[1].contentX + 1; val v = y - 4f
+        pen(view, (0..20).map { h + 1.8f - it * .09f to v - 1.4f }); pen(view, (0..20).map { h to v - 1.4f + it * .14f }); pen(view, (0..10).map { h + it * .13f to v })
+        fun chords() = library.load(id).bar(0, 0, 1).chords.map { it.text }
+        try { rule.waitUntil(15000) { chords() == listOf("F") } } catch (e: Throwable) { sh("screencap -p $OUT/9-cifra-falhou.png"); throw e }
+        val n = library.load(id).measures.size; SystemClock.sleep(1000); val end = Engraver(library.load(id)).layout()
+        end.systems.last().let { s -> assertEquals(0, s.page); minOf(s.measures.last().x1 + 2.6f, end.pages[0].w - 2) to s.staves[0].y + 2 }.let { pen(view, listOf(it, it)) }
+        try { rule.waitUntil(15000) { library.load(id).measures.size == n + 4 } } catch (e: Throwable) { sh("screencap -p $OUT/9-mais-falhou.png"); throw e }
+        shot("9-cifra-e-mais")
         // a impressão abre a tela do Android com as páginas da partitura
         menu("Imprimir")
         fun printing() = "printspooler" in String(sh("dumpsys activity activities")).lines().filter { "ResumedActivity" in it }.joinToString()

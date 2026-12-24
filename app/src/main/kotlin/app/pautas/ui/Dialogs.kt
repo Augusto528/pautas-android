@@ -211,6 +211,34 @@ fun MeasureDialog(m: EditorModel, s: Score, at: Spot, onClose: () -> Unit) {
     }
 }
 
+/** Cada tempo do compasso e o começo de cada figura, mais [tick]. */
+private fun places(s: Score, m: Int, bar: Bar, tick: Int) = (bar.voices.flatMap { v -> v.runningFold(0) { t, e -> t + e.ticks } } + (0 until s.capacity(m) step s.times[m].beat) + tick).distinct().filter { it < s.capacity(m) }.sorted()
+private fun beatName(s: Score, m: Int, t: Int) = (1 + t / s.times[m].beat.toDouble()).let { n -> if (n % 1 == 0.0) "${n.toInt()}" else "%.2f".format(java.util.Locale("pt", "BR"), n).trimEnd('0') }
+
+// -------------------------------------------------------------------- cifra
+
+/** Digita, corrige, muda de lugar ou retira uma cifra. */
+@Composable
+fun ChordDialog(m: EditorModel, s: Score, at: Mark.Chord, onClose: () -> Unit) {
+    val bar = s.parts.getOrNull(at.part)?.staves?.getOrNull(at.staff)?.bars?.getOrNull(at.measure); if (bar == null || at.tick >= s.capacity(at.measure)) return onClose()
+    val old = remember(at) { bar.chords.firstOrNull { it.tick == at.tick }?.text }
+    var t by remember(at) { mutableStateOf(old.orEmpty()) }
+    var tick by remember(at) { mutableIntStateOf(at.tick) }
+    val good = Chords.clean(t) != null
+    fun put(text: String) { if (m.edit { q -> setChord(if (tick != at.tick && old != null) setChord(q, at.part, at.staff, at.measure, at.tick, "") else q, at.part, at.staff, at.measure, tick, text) }) onClose() }
+    Panel("Cifra no compasso ${at.measure + 1}", onClose, "Salvar", { put(t) }, true, good) {
+        OutlinedTextField(t, { t = it }, Modifier.fillMaxWidth(), label = { Text("Cifra") }, placeholder = { Text("F#m7, Bb/D, C7M…") }, singleLine = true, isError = t.isNotBlank() && !good,
+            supportingText = { Text(if (t.isBlank() || good) "Comece com a letra de A a G. Use # para sustenido, b para bemol e / para o baixo." else "Isto não é uma cifra que o app conheça.") })
+        Choice("Lugar no compasso", tick, places(s, at.measure, bar, tick).filter { p -> p == at.tick || bar.chords.none { it.tick == p } }.map { it to "Tempo " + beatName(s, at.measure, it) }, Modifier.fillMaxWidth()) { tick = it }
+        if (old != null) OutlinedButton({ if (m.edit { setChord(it, at.part, at.staff, at.measure, at.tick, "") }) onClose() }) { Text("Retirar esta cifra", color = MaterialTheme.colorScheme.error) }
+    }
+}
+
+@Composable
+fun MoreMeasuresDialog(m: EditorModel, onClose: () -> Unit) = Panel("Quantos compassos no fim?", onClose, "Cancelar") {
+    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) { for (n in listOf(1, 4, 8, 16)) OutlinedButton({ m.addMeasures(n); onClose() }, Modifier.weight(1f)) { Text("$n") } }
+}
+
 // -------------------------------------------------------------------- clave
 
 private val ORDINALS = listOf("1ª (de baixo)", "2ª", "3ª", "4ª", "5ª (de cima)")
@@ -222,10 +250,8 @@ fun ClefDialog(m: EditorModel, s: Score, at: ClefSpot, onClose: () -> Unit) {
     val i = at.measure; val clef = st.clefAt(i, at.tick); val bar = st.bars[i]
     val own = if (at.tick > 0) bar.changes.any { it.tick == at.tick } else bar.clef != null || i == 0
     fun put(c: Clef) = m.edit { setClef(it, at.part, at.staff, i, c, at.tick) }
-    val beat = s.times[i].beat
-    // cada tempo do compasso e o começo de cada figura
-    val places = (bar.voices.flatMap { v -> v.runningFold(0) { t, e -> t + e.ticks } } + (0 until s.capacity(i) step beat) + at.tick).distinct().filter { t -> t < s.capacity(i) && (t == at.tick || bar.changes.none { it.tick == t }) }.sorted()
-    fun name(t: Int) = if (t == 0) "Início do compasso" else (1 + t / beat.toDouble()).let { n -> "Antes do tempo " + if (n % 1 == 0.0) "${n.toInt()}" else "%.2f".format(java.util.Locale("pt", "BR"), n).trimEnd('0') }
+    val places = places(s, i, bar, at.tick).filter { t -> t == at.tick || bar.changes.none { it.tick == t } }
+    fun name(t: Int) = if (t == 0) "Início do compasso" else "Antes do tempo " + beatName(s, i, t)
     Panel("Clave de ${s.parts[at.part].name}, compasso ${i + 1}", onClose) {
         ClefPreview(clef, Modifier.fillMaxWidth().height(170.dp)) { l -> if (l != clef.line) put(clef.copy(line = l)) }
         Text("A nota ${clef.sign.label} fica na linha marcada. Toque em outra linha para mudá-la.", style = MaterialTheme.typography.bodySmall)

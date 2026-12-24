@@ -110,6 +110,10 @@ class Layout(val pages: List<Page>, val systems: List<SystemPos>, val events: Ma
         m != null && (b[0] + b[2]) / 2 in x0..x1 && if (m is Mark.Bar || m is Mark.Repeat) min(b[3], y1) - max(b[1], y0) > 1.5f else (b[1] + b[3]) / 2 in y0..y1
     }.mapNotNull { it.mark }.toSet()
 
+    /** Retângulo da cifra [k] na página dela. */
+    fun chordBox(k: Mark.Chord): FloatArray? = systemOf(k.measure)?.let { s -> pages[s.page].prims.filter { it.mark == k }.map(::box) }?.takeIf { it.isNotEmpty() }
+        ?.let { l -> floatArrayOf(l.minOf { it[0] }, l.minOf { it[1] }, l.maxOf { it[2] }, l.maxOf { it[3] }) }
+
     /** Pauta mais próxima do ponto. */
     fun staffAt(page: Int, y: Float): Pair<SystemPos, StaffPos>? = systems.filter { it.page == page }
         .flatMap { s -> s.staves.map { s to it } }.minByOrNull { (_, st) -> kotlin.math.abs(y - (st.y + 2)) }

@@ -124,17 +124,23 @@ class Engraver(private val score: Score, private val only: Int? = null) {
             }
             // a clave no meio do compasso ganha lugar à esquerda da coluna em que começa a valer
             cells.forEachIndexed { i, c -> for (ch in staves[i].s.bars[m].changes) onsets.getOrPut(ch.tick) { floatArrayOf(0f, 0f) }.let { a -> a[0] = max(a[0], leftAt(c, ch.tick) + CLEF) } }
+            staves.forEach { s -> for (c in s.s.bars[m].chords) onsets.getOrPut(c.tick) { floatArrayOf(0f, 0f) } }
             val filled = cells.maxOf { c -> c.chords.maxOfOrNull { it.tick + it.e.ticks } ?: 0 }
             val ticks = onsets.keys.toIntArray()
             val ext = onsets.values.toTypedArray()
             if (ticks.isEmpty()) return@map Measured(cells, ticks, FloatArray(0), EMPTY_BAR)
             val offs = FloatArray(ticks.size)
             offs[0] = .9f + ext[0][0]
-            for (i in 1 until ticks.size)
+            // uma cifra só empurra a cifra seguinte da mesma pauta, nunca as notas embaixo dela
+            fun clear(from: Int, to: Int) = staves.maxOf { s -> s.s.bars[m].chords.filter { it.tick < to }.maxOfOrNull { c -> ticks.binarySearch(c.tick).let { i -> if (i < from) offs[i] + chordWidth(c.text) + .7f else 0f } } ?: 0f }
+            for (i in 1 until ticks.size) {
                 offs[i] = offs[i - 1] + max(spring(ticks[i] - ticks[i - 1]), ext[i - 1][1] + ext[i][0] + .35f)
+                if (staves.any { s -> s.s.bars[m].chords.any { it.tick == ticks[i] } }) offs[i] = max(offs[i], clear(i, ticks[i]))
+            }
             val end = max(filled, ticks.last())
             var w = offs.last() + max(spring(end - ticks.last()), ext.last()[1] + .7f)
             if (filled < cap) w += spring(cap - filled)   // espaço livre para continuar escrevendo
+            w = max(w, clear(ticks.size, Int.MAX_VALUE))
             Measured(cells, ticks, offs, max(w, if (cells.all { it.chords.isEmpty() }) EMPTY_BAR else 6f))
         }
     }
@@ -355,11 +361,12 @@ class Engraver(private val score: Score, private val only: Int? = null) {
                 // alinhado à direita do prefixo para que todas as pautas coincidam
                 out.tag(Mark.Time(m)) { timeSig(out, score.times[m], mp.contentX - 2.2f - if (score.measures[m].repeatStart) 1.2f else 0f) }
             }
-            if (si == 0) tempo(out, score.measures[m], mp)
             for (c in s.s.bars[m].changes) clef(c.clef, m, c.tick, mp.xs[mp.ticks.binarySearch(c.tick)] - leftAt(all[m].cells[si], c.tick) - CLEF + .3f, .8f)
             drawCell(out, s, all[m].cells[si], mp)
         }
         spans(out, si, ms)
+        val roof = chords(out, s, ms)
+        if (si == 0) for (mp in ms) tempo(out, score.measures[mp.index], mp, roof)
         lyrics(out, s, ms)
         return out
     }
@@ -383,10 +390,30 @@ class Engraver(private val score: Score, private val only: Int? = null) {
         num(t.beats, 1f); num(t.unit, 3f)
     }
 
-    private fun tempo(out: MutableList<Prim>, m: Measure, mp: MeasurePos) {
+    /** Cifras numa linha só por sistema, acima de tudo que a pauta já tem. Devolve a altura livre que sobra acima delas. */
+    private fun chords(out: MutableList<Prim>, s: StaffRef, ms: List<MeasurePos>): Float {
+        if (ms.all { s.s.bars[it.index].chords.isEmpty() }) return 0f
+        val y = min(-2f, out.minOf { it.top } - .5f).coerceAtLeast(-9f)
+        for (mp in ms) for (c in s.s.bars[mp.index].chords) out.tag(Mark.Chord(s.part, s.staff, mp.index, c.tick)) {
+            var x = mp.xs[mp.ticks.binarySearch(c.tick)]
+            for (t in pieces(c.text)) {
+                if (t == "#" || t == "b") out += Glyph(if (t == "#") 0xE262 else 0xE260, x + .08f, y - if (t == "#") .85f else .55f, 0, .72f)
+                else out += Text(t, x, y, CHORD, bold = true)
+                x += pieceWidth(t)
+            }
+        }
+        return y - CHORD
+    }
+
+    /** Letras uma a uma, porque a largura delas no papel é estimada, e acidentes à parte, desenhados com a fonte musical. */
+    private fun pieces(t: String) = t.map { "$it" }
+    private fun pieceWidth(t: String) = when (t[0]) { '#' -> .95f; 'b' -> .8f; 'M', 'm' -> .95f * CHORD; in 'A'..'G' -> .74f * CHORD; '/', '(', ')', ',', '-' -> .36f * CHORD; 'i', 'j', 'l', 't', '°' -> .4f * CHORD; else -> .58f * CHORD }
+    private fun chordWidth(t: String) = pieces(t).sumOf { pieceWidth(it).toDouble() }.toFloat()
+
+    private fun tempo(out: MutableList<Prim>, m: Measure, mp: MeasurePos, roof: Float) {
         if (m.bpm == null && m.tempoText == null) return
         var x = if (mp.index == 0) mp.x0 else mp.contentX
-        val y = -3.4f
+        val y = min(-3.4f, roof - .4f)
         m.tempoText?.let { out += Text(it, x, y, 2f, bold = true); x += textWidth(it, 2.1f) + 1f }
         m.bpm?.let {
             out += Glyph(0xECA5, x, y, 0, .7f)
@@ -643,6 +670,7 @@ class Engraver(private val score: Score, private val only: Int? = null) {
         const val HEAD = 1.18f
         const val EMPTY_BAR = 13f
         /** Tamanho das apoggiaturas e o da letra. */
+        const val CHORD = 2.1f
         const val GRACE = .65f
         const val LYRIC = 1.75f
         const val NONE = 9

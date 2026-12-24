@@ -5,6 +5,7 @@ import app.pautas.core.layout.Engraver
 import app.pautas.core.model.*
 import app.pautas.core.recognition.*
 import app.pautas.core.recognition.Stroke
+import kotlinx.serialization.json.Json
 import java.awt.Color
 import java.awt.image.BufferedImage
 import java.io.File
@@ -275,5 +276,42 @@ class HomusEval {
         val z = minOf(280 / (ink.maxOf { it.x1 } - x0), 250 / (ink.maxOf { it.y1 } - y0), 22f); g.stroke = java.awt.BasicStroke(2f)
         ink.forEachIndexed { c, s -> g.color = Color.getHSBColor(c * .37f, 1f, .7f); g.drawPolyline(IntArray(s.xs.size) { (ox + (s.xs[it] - x0) * z).toInt() }, IntArray(s.xs.size) { (oy + (s.ys[it] - y0) * z).toInt() }, s.xs.size) }
         g.color = Color.BLACK; g.apply { font = font.deriveFont(9f) }.drawString(label.replace("QUARTER","Q").replace("EIGHTH","E"), ox, oy - 14); g.drawString(sub.replace("-Note", ""), ox, oy - 4)
+    }
+
+    /** Cifras montadas com letras e acidentes de quem ficou fora do treino. PAUTAS_CIFRAS=<saida.bin.teste.json de train_chords.py>. */
+    @Test fun `cifras de escritores ineditos`() {
+        val file = System.getenv("PAUTAS_CIFRAS")?.let(::File); if (root == null || file == null) return
+        val rnd = Random(7); val w = writers(81..100)
+        val letters = Json.decodeFromString<Map<String, List<List<List<List<Float>>>>>>(file.readText()).mapValues { (_, l) -> l.map { s -> s.map { t -> Stroke(FloatArray(t.size) { t[it][0] }, FloatArray(t.size) { t[it][1] }) } }.filter { it.size <= 4 } } +
+            mapOf("#" to "Sharp", "b" to "Flat").mapValues { (_, n) -> w.flatten().filter { it.first == n }.map { it.second } }
+        fun line(vararg v: Float) = Stroke(floatArrayOf(v[0], v[2]), floatArrayOf(v[1], v[3]))
+        fun write(t: String, x: Float, base: Float): List<Stroke> { var at = x; val k = rnd.nextDouble(.9, 1.6).toFloat(); val gap = rnd.nextDouble(.1, .6).toFloat() * k
+            return t.flatMapIndexed { i, c -> val s = when (c) { '/' -> listOf(line(1.2f, 0f, 0f, 2.8f)); '+' -> listOf(line(0f, .7f, 1.4f, .7f), line(.7f, 0f, .7f, 1.4f)); '°' -> letters.getValue("0").random(rnd).map { it.scale(.45f) }; else -> letters.getValue("$c").random(rnd) }
+                val big = i == 0 || t[i - 1] == '/' || c == '/'; val m = if (big) k else k * rnd.nextDouble(.65, .95).toFloat()
+                val g = s.map { it.scale(m) }; val x0 = g.minOf { it.x0 }; val y1 = g.maxOf { it.y1 }; val dy = base - y1 - if (big) 0f else rnd.nextDouble(.0, .6).toFloat()
+                g.map { it.move(at - x0, dy) }.also { at = it.maxOf { it.x1 } + gap } } }
+        val suf = listOf("", "", "", "m", "m", "7", "7", "m7", "7M", "6", "9", "4", "°", "m6", "+", "5", "13", "m7b5")
+        val ids = Ids(); val ed = Edits(ids); val s = ed.newScore("", "", listOf("violin", "cello"), bars = 6); val lay = Engraver(s).layout(); val sys = lay.systems[0]
+        val ok = HashMap<String, IntArray>(); val wrong = HashMap<String, Int>(); var ns = 0L; var cnt = 0
+        fun tally(k: String, hit: Boolean) { ok.getOrPut(k) { IntArray(2) }.let { it[1]++; if (hit) it[0]++ } }
+        repeat(2000) { n ->
+            val r = "CDEFGAB".random(rnd).toString() + listOf("", "", "#", "b").random(rnd).let { a -> a }
+            val root = if (r in listOf("Cb", "Fb", "E#", "B#")) r.take(1) else r
+            val t = root + suf.random(rnd) + if (rnd.nextInt(6) == 0) "/" + "CDEFGAB".random(rnd) else ""
+            val m = sys.measures[n % 2 + 0]; val st = sys.staves[n / 2 % 2]
+            val ink = write(t, m.contentX + 1, st.y - rnd.nextDouble(.8, 2.0).toFloat())
+            val t0 = System.nanoTime(); val res = InkInterpreter(ed, ids).apply(s, lay, 0, ink); ns += System.nanoTime() - t0; cnt++
+            val got = res.score.bar(st.part, 0, m.index).chords.joinToString(" ") { it.text }
+            tally("cifra inteira", got == t); tally("tônica", Chords.parts(got)?.first == root); if (t.length == 1) tally("só letra", got == t); if (root.length == 2 && t.length == 2) tally("letra e acidente", got == t)
+            tally("nada lido", got == ""); if (got != t) wrong.merge("$t→$got", 1, Int::plus)
+        }
+        for ((k, v) in ok) println("$k: ${v[0] * 1000 / v[1] / 10.0}% de ${v[1]}")
+        println("${ns / cnt / 1000} us por cifra; erros: " + wrong.keys.take(60).joinToString(" "))
+        // símbolos musicais escritos no mesmo lugar não podem virar cifra
+        val bad = HashMap<String, IntArray>()
+        for (x in w) for ((l, g) in x) { val h = g.maxOf { it.y1 }; val x0 = g.minOf { it.x0 }; val m = sys.measures[1]
+            val res = InkInterpreter(ed, ids).apply(s, lay, 0, g.map { it.move(m.contentX + 3 - x0, sys.staves[0].y - 1 - h) })
+            bad.getOrPut(l) { IntArray(2) }.let { it[1]++; if (res.score.parts[0].staves[0].bars[1].chords.isNotEmpty()) it[0]++ } }
+        println("virou cifra: ${bad.values.sumOf { it[0] } * 1000 / bad.values.sumOf { it[1] } / 10.0}%; " + bad.filter { it.value[0] > 0 }.entries.sortedByDescending { it.value[0] }.joinToString { "${it.key} ${it.value[0]}/${it.value[1]}" })
     }
 }

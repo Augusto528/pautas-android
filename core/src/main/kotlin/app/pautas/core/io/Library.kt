@@ -74,7 +74,7 @@ class Library(private val root: File) {
         fun decode(text: String): Score = try {
             json.decodeFromString<Score>(text).also { s ->
                 require(s.version <= 1) { "Arquivo criado por uma versão mais nova do Pautas" }
-                require(s.measures.isNotEmpty() && s.parts.all { p -> p.staves.isNotEmpty() && p.staves.all { st -> st.bars.size == s.measures.size && st.bars.all { b -> b.voices.isNotEmpty() && b.changes.all { it.tick > 0 } && b.changes.zipWithNext().all { (a, c) -> a.tick < c.tick } } } } && s.drawings.all { it.xs.size == it.ys.size && it.xs.isNotEmpty() && it.measure in s.measures.indices }) { "Partitura inconsistente" }
+                require(s.measures.isNotEmpty() && s.parts.all { p -> p.staves.isNotEmpty() && p.staves.all { st -> st.bars.size == s.measures.size && st.bars.all { b -> b.voices.isNotEmpty() && b.changes.all { it.tick > 0 } && b.changes.zipWithNext().all { (a, c) -> a.tick < c.tick } && b.chords.all { it.tick >= 0 && Chords.clean(it.text) == it.text } && b.chords.zipWithNext().all { (a, c) -> a.tick < c.tick } } } } && s.drawings.all { it.xs.size == it.ys.size && it.xs.isNotEmpty() && it.measure in s.measures.indices }) { "Partitura inconsistente" }
             }
         } catch (e: IllegalArgumentException) { throw IOException(e.message, e) }
 
