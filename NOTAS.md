@@ -1,3 +1,4 @@
-A borracha apaga cada símbolo sozinho: clave, armadura, fórmula, barra dupla e final, acidente, ponto, ligadura, dinâmica, articulação, bandeirola e uma nota só do acorde.
-Rabiscar por cima com a caneta também apaga esses símbolos.
-Duas linhas juntas viram barra dupla; no último compasso, ou com a linha grossa preenchida, barra final.
+Letra de música com até quatro estrofes, sílabas e prolongamentos.
+Apoggiaturas, que soam antes da nota, e linhas de oitava 8va e 8vb.
+Som real: mostra os instrumentos transpositores nas notas que soam.
+Anotações à mão livre na partitura e impressão direto do app.

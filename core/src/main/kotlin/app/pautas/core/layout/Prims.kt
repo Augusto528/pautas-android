@@ -44,6 +44,13 @@ class Curve(val x1: Float, var y1: Float, val x2: Float, var y2: Float, val bow:
     override val bottom get() = maxOf(y1, y2, maxOf(y1, y2) + bow * .75f)
 }
 
+/** Traço livre de uma anotação. */
+class Ink(val xs: FloatArray, val ys: FloatArray) : Prim(0) {
+    override fun shift(dy: Float) { for (i in ys.indices) ys[i] += dy }
+    override val top get() = ys.min()
+    override val bottom get() = ys.max()
+}
+
 enum class Align { LEFT, CENTER, RIGHT }
 
 class Text(val s: String, val x: Float, var y: Float, val size: Float, val align: Align = Align.LEFT,
@@ -78,7 +85,13 @@ class SystemPos(val page: Int, val top: Float, val bottom: Float, val staves: Li
 /** Clave desenhada; [tick] = 0 é a do início do compasso [measure], mesmo quando só repete a vigente no começo do sistema. */
 class ClefPos(val part: Int, val staff: Int, val measure: Int, val tick: Int, val clef: Clef, val page: Int, val x: Float, val staffY: Float, val scale: Float)
 
-class Layout(val pages: List<Page>, val systems: List<SystemPos>, val events: Map<Long, EventPos>, val clefs: List<ClefPos>) {
+/** Trecho desenhado de uma linha de oitava. */
+class OttavaPos(val part: Int, val staff: Int, val octave: Int, val page: Int, val x0: Float, val x1: Float, val staffY: Float)
+
+class Layout(val pages: List<Page>, val systems: List<SystemPos>, val events: Map<Long, EventPos>, val clefs: List<ClefPos>, val ottavas: List<OttavaPos> = emptyList()) {
+    /** Altura diatônica da linha de cima em [x], com a clave [clef] e a linha de oitava que houver ali. */
+    fun topAt(sys: SystemPos, sp: StaffPos, x: Float, clef: Clef = clefAt(sys, sp, x)) = clef.top + 7 * (ottavas.firstOrNull { it.page == sys.page && it.staffY == sp.y && it.part == sp.part && it.staff == sp.staff && x in it.x0..it.x1 }?.octave ?: 0)
+
     /** Clave que vale em [x] na pauta [sp] do sistema [sys]: a última desenhada à esquerda. */
     fun clefAt(sys: SystemPos, sp: StaffPos, x: Float): Clef = clefs.filter { it.page == sys.page && it.staffY == sp.y && it.part == sp.part && it.staff == sp.staff }.let { l -> l.lastOrNull { it.x + it.scale * 1.3f <= x } ?: l.first() }.clef
 
@@ -139,7 +152,8 @@ internal fun box(p: Prim): FloatArray = when (p) {
     is Line -> floatArrayOf(min(p.x1, p.x2), p.top, max(p.x1, p.x2), p.bottom)
     is Beam -> floatArrayOf(p.x1, p.top, p.x2, p.bottom)
     is Curve -> floatArrayOf(p.x1, p.top, p.x2, p.bottom)
-    is Text -> floatArrayOf(p.x, p.top, p.x + p.s.length * p.size * .5f, p.bottom)
+    is Text -> (p.s.length * p.size * .5f).let { w -> val x = when (p.align) { Align.LEFT -> p.x; Align.CENTER -> p.x - w / 2; Align.RIGHT -> p.x - w }; floatArrayOf(x, p.top, x + w, p.bottom) }
+    is Ink -> floatArrayOf(p.xs.min(), p.top, p.xs.max(), p.bottom)
 }
 
 private fun away(p: Prim, x: Float, y: Float): Float {
@@ -155,6 +169,7 @@ private fun away(p: Prim, x: Float, y: Float): Float {
             fun at(k: Int): Pair<Float, Float> { val t = k / 12f; return p.x1 + (p.x2 - p.x1) * t to p.y1 + (p.y2 - p.y1) * t + p.bow * 3 * t * (1 - t) }
             val a = at(i); val b = at(i + 1); toLine(a.first, a.second, b.first, b.second)
         }
+        is Ink -> (0..max(0, p.xs.size - 2)).minOf { i -> val j = min(i + 1, p.xs.size - 1); toLine(p.xs[i], p.ys[i], p.xs[j], p.ys[j]) }
         else -> box(p).let { hypot(max(0f, max(it[0] - x, x - it[2])), max(0f, max(it[1] - y, y - it[3]))) }
     }
 }

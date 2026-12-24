@@ -30,6 +30,7 @@ object Render {
                         curveTo(p.x2 - d, p.y2 + p.bow * .85f - .1f * Math.signum(p.bow), p.x1 + d, p.y1 + p.bow * .85f - .1f * Math.signum(p.bow), p.x1, p.y1)
                     })
                 }
+                is Ink -> { g.stroke = BasicStroke(.22f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND); g.draw(Path2D.Float().apply { moveTo(p.xs[0], p.ys[0]); for (i in p.xs.indices) lineTo(p.xs[i], p.ys[i]) }) }
                 is Text -> if (p.s.isNotEmpty()) {
                     g.font = Font(Font.SERIF, (if (p.italic) Font.ITALIC else 0) or (if (p.bold) Font.BOLD else 0), 1).deriveFont(p.size)
                     val w = g.fontMetrics.stringWidth(p.s)

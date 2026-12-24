@@ -104,6 +104,10 @@ data class Event(
     val articulations: Set<Articulation> = emptySet(),
     val dynamic: Dynamic? = null,
     val text: String? = null,
+    /** Apoggiaturas antes da nota, na ordem em que soam. */
+    val graces: List<Pitch> = emptyList(),
+    /** Uma sílaba por estrofe. "-" no fim: a palavra continua na próxima; "_": a sílaba anterior se prolonga até aqui. */
+    val lyrics: List<String> = emptyList(),
 ) {
     val isRest get() = notes.isEmpty()
     val ticks get() = dur.ticks
@@ -143,9 +147,11 @@ private object ClefName : KSerializer<Clef> {
 data class ClefChange(val tick: Int, val clef: Clef)
 
 @Serializable
-enum class SpanType { SLUR, CRESCENDO, DIMINUENDO }
+enum class SpanType(val octave: Int = 0) { SLUR, CRESCENDO, DIMINUENDO, OTTAVA_UP(1), OTTAVA_DOWN(-1);
+    val wedge get() = this == CRESCENDO || this == DIMINUENDO
+}
 
-/** Ligadura de expressão ou garfo de dinâmica entre dois eventos da mesma pauta. */
+/** Ligadura de expressão, garfo de dinâmica ou linha de oitava (vale para todas as vozes; as alturas guardadas são as que soam) entre dois eventos da mesma pauta. */
 @Serializable
 data class Span(val type: SpanType, val start: Long, val end: Long)
 
@@ -196,6 +202,21 @@ data class Staff(val clef: Clef, val bars: List<Bar>, val spans: List<Span> = em
 
     /** Clave vigente [tick] depois do início do compasso [m]. */
     fun clefAt(m: Int, tick: Int): Clef = bars[m].changes.lastOrNull { it.tick <= tick }?.clef ?: clefs[m]
+
+    /** Trechos sob linha de oitava: início e fim, com o fim incluído. */
+    private val octaves by lazy {
+        if (spans.none { it.type.octave != 0 }) emptyList() else {
+            val at = HashMap<Long, Long>()
+            bars.forEachIndexed { m, b -> for (v in b.voices) { var t = 0; for (e in v) { at[e.id] = place(m, t); t += e.ticks } } }
+            spans.filter { it.type.octave != 0 }.mapNotNull { s -> Triple(at[s.start] ?: return@mapNotNull null, at[s.end] ?: return@mapNotNull null, s) }
+        }
+    }
+    fun ottavaAt(m: Int, tick: Int): Span? = place(m, tick).let { p -> octaves.firstOrNull { p >= it.first && p <= it.second }?.third }
+
+    /** Altura diatônica que fica na linha de cima da pauta nesse instante. */
+    fun topAt(m: Int, tick: Int) = clefAt(m, tick).top + 7 * (ottavaAt(m, tick)?.type?.octave ?: 0)
+
+    private fun place(m: Int, t: Int) = m.toLong() shl 32 or t.toLong()
 }
 
 @Serializable
@@ -212,6 +233,10 @@ data class Part(
     val inst get() = Instrument.byId(instrument)
 }
 
+/** Anotação livre, presa a um compasso da pauta: [xs] a partir do início do compasso, [ys] a partir da linha de cima. */
+@Serializable
+data class Drawing(val id: Long, val part: Long, val staff: Int, val measure: Int, val xs: List<Float>, val ys: List<Float>)
+
 @Serializable
 data class Score(
     val title: String = "",
@@ -222,6 +247,9 @@ data class Score(
     val spaceMm: Float = 1.75f,
     val landscape: Boolean = false,
     val version: Int = 1,
+    /** Partitura em som real: as alturas dos instrumentos transpositores estão guardadas como soam. */
+    val concert: Boolean = false,
+    val drawings: List<Drawing> = emptyList(),
 ) {
     @Transient
     val times: List<TimeSig> = measures.runningFold(TimeSig(4, 4)) { t, m -> m.time ?: t }.drop(1)
@@ -232,7 +260,26 @@ data class Score(
     /** Capacidade do compasso em ticks. */
     fun capacity(m: Int) = measures[m].length ?: times[m].ticks
 
-    fun writtenKey(part: Part, m: Int) = part.inst.writtenKey(keys[m])
+    fun writtenKey(part: Part, m: Int) = if (concert && !part.inst.drums) keys[m] else part.inst.writtenKey(keys[m])
+
+    /** Nota MIDI que soa. */
+    fun sounding(part: Part, p: Pitch) = if (concert && part.inst.transposing) p.midi else part.inst.sounding(p)
+
+    /** Passa a partitura para som real ou de volta às alturas escritas. Instrumentos que só mudam de oitava ficam como estão. */
+    fun inConcert(on: Boolean): Score = if (on == concert) this else copy(concert = on, parts = parts.map { p ->
+        if (!p.inst.transposing) p else { val d = if (on) 1 else -1
+            p.copy(staves = p.staves.map { st -> st.copy(bars = st.bars.mapIndexed { m, b ->
+                val written = p.inst.writtenKey(keys[m]); val key = if (on) keys[m] else written
+                // armadura trocada pela enarmônica: a grafia segue a nova
+                val same = keyFits(p.inst, keys[m], written)
+                fun move(q: Pitch): Pitch { val midi = q.midi + d * p.inst.semis; val n = Pitch.ofDiatonic(q.diatonic + d * p.inst.steps); val a = midi - n.midi
+                    return if (same && a in -2..2) n.copy(alter = a) else Pitch.ofMidi(midi, key) }
+                b.copy(voices = b.voices.map { v -> v.map { e -> e.copy(notes = e.notes.map { it.copy(pitch = move(it.pitch)) }.sortedBy { it.pitch }, graces = e.graces.map(::move)) } })
+            }) }) }
+    })
+
+    private fun keyFits(i: Instrument, key: Int, written: Int) = (0..6).all { s -> val n = Pitch(s, 4, keyAlter(s, written)); val r = Pitch.ofDiatonic(n.diatonic + i.steps)
+        n.midi + i.semis == r.midi + keyAlter(r.step, key) }
 }
 
 /** Endereço de um evento. */

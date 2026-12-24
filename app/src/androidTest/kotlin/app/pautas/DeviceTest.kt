@@ -131,6 +131,11 @@ class DeviceTest {
         rule.onNodeWithContentDescription("Desfazer").performClick()
         rule.onNodeWithContentDescription("Desfazer").performClick()
         rule.waitUntil(5000) { voice().isEmpty() }
+        // a impressão abre a tela do Android com as páginas da partitura
+        menu("Imprimir")
+        fun printing() = "printspooler" in String(sh("dumpsys activity activities")).lines().filter { "ResumedActivity" in it }.joinToString()
+        for (i in 1..40) { if (printing()) break; SystemClock.sleep(500) }
+        assertTrue("a tela de impressão não abriu", printing()); SystemClock.sleep(6000); sh("screencap -p $OUT/9-imprimir.png"); sh("input keyevent BACK")
     }
 
     /** Quanto demora no aparelho um ajuste à letra com uma rodada completa de exercícios. */

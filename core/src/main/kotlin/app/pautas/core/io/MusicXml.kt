@@ -16,7 +16,7 @@ object MusicXml {
     private fun clef(staff: Int, c: Clef) = "<clef number=\"${staff + 1}\"><sign>${c.sign.xml}</sign>${if (c.sign == Sign.PERCUSSION) "" else "<line>${c.line}</line>"}${if (c.octave != 0) "<clef-octave-change>${c.octave}</clef-octave-change>" else ""}</clef>"
 
     fun write(source: Score, ids: () -> Long): String {
-        val score = source.completed(ids)
+        val score = source.inConcert(false).completed(ids)
         val sb = StringBuilder()
         fun esc(s: String) = s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;")
         fun l(s: String) { sb.append(s).append('\n') }
@@ -36,7 +36,7 @@ object MusicXml {
             l("""<part id="P${pi + 1}">""")
             val starts = part.staves.map { st -> st.spans.withIndex().groupBy { it.value.start } }
             val ends = part.staves.map { st -> st.spans.withIndex().groupBy { it.value.end } }
-            val tieIn = HashMap<Pair<Int, Int>, Set<Pitch>>()
+            val tieIn = HashMap<Pair<Int, Int>, Set<Pitch>>(); val words = HashMap<Triple<Int, Int, Int>, Boolean>()     // palavra ainda aberta, por pauta, voz e estrofe
             for (m in score.measures.indices) {
                 val info = score.measures[m]
                 l("""<measure number="${m + 1}"${if (info.length != null) " implicit=\"yes\"" else ""}>""")
@@ -89,7 +89,14 @@ object MusicXml {
                             fun dir(place: String, body: String) = l("""<direction placement="$place"><direction-type>$body</direction-type>$tail$staff</direction>""")
                             e.text?.let { dir("above", """<words font-style="italic">${esc(it)}</words>""") }
                             e.dynamic?.let { dir("below", "<dynamics><${it.xml}/></dynamics>") }
-                            starts[si][e.id].orEmpty().filter { it.value.type != SpanType.SLUR }.forEach { dir("below", """<wedge type="${it.value.type.name.lowercase()}" number="${it.index % 6 + 1}"/>""") }
+                            starts[si][e.id].orEmpty().filter { it.value.type.wedge }.forEach { dir("below", """<wedge type="${it.value.type.name.lowercase()}" number="${it.index % 6 + 1}"/>""") }
+                            starts[si][e.id].orEmpty().filter { it.value.type.octave != 0 }.forEach { dir(if (it.value.type.octave > 0) "above" else "below", """<octave-shift type="${if (it.value.type.octave > 0) "down" else "up"}" size="8" number="${it.index % 6 + 1}"/>""") }
+                            for (g in e.graces) l("""<note><grace${if (e.graces.size == 1) " slash=\"yes\"" else ""}/>""" +
+                                (if (part.inst.drums) "<unpitched><display-step>${"CDEFGAB"[g.step]}</display-step><display-octave>${g.octave}</display-octave></unpitched>"
+                                else "<pitch><step>${"CDEFGAB"[g.step]}</step>${if (g.alter != 0) "<alter>${g.alter}</alter>" else ""}<octave>${g.octave}</octave></pitch>") + "$tail<type>${if (e.graces.size == 1) "eighth" else "16th"}</type>$staff</note>")
+                            val lyric = e.lyrics.withIndex().filter { it.value.isNotEmpty() }.joinToString("") { (i, t) ->
+                                val open = words.put(Triple(si, vi, i), t.endsWith("-") || t == "_" && words[Triple(si, vi, i)] == true) == true
+                                """<lyric number="${i + 1}">""" + (if (t == "_") """<extend type="continue"/>""" else "<syllabic>${if (t.endsWith("-")) if (open) "middle" else "begin" else if (open) "end" else "single"}</syllabic><text>${esc(t.removeSuffix("-"))}</text>") + "</lyric>" }
                             val t = e.dur.tuplet
                             val from = tieIn[si to vi].orEmpty()
                             val shape = buildString {
@@ -120,9 +127,11 @@ object MusicXml {
                                 sb.append(staff)
                                 val nots = (if (stop) """<tied type="stop"/>""" else "") + (if (n.tie) """<tied type="start"/>""" else "") + if (ni == 0) shared else ""
                                 if (nots.isNotEmpty()) sb.append("<notations>$nots</notations>")
+                                if (ni == 0) sb.append(lyric)
                                 l("</note>")
                             }
-                            ends[si][e.id].orEmpty().filter { it.value.type != SpanType.SLUR }.forEach { dir("below", """<wedge type="stop" number="${it.index % 6 + 1}"/>""") }
+                            ends[si][e.id].orEmpty().filter { it.value.type.wedge }.forEach { dir("below", """<wedge type="stop" number="${it.index % 6 + 1}"/>""") }
+                            ends[si][e.id].orEmpty().filter { it.value.type.octave != 0 }.forEach { dir("below", """<octave-shift type="stop" size="8" number="${it.index % 6 + 1}"/>""") }
                             tieIn[si to vi] = e.notes.filter { it.tie }.map { it.pitch }.toSet()
                         }
                         back = v.sumOf { it.ticks }
@@ -242,6 +251,7 @@ object MusicXml {
                 var dyn: Dynamic? = null; var dynStaff = 0; var words: String? = null
                 var last: Pair<VoiceBuf, Int>? = null
                 val lastId = arrayOfNulls<Long>(nStaves)
+                val graces = HashMap<String, MutableList<Pitch>>()
                 val middle = List(nStaves) { java.util.TreeMap<Int, Clef>() }
                 for (c in me?.kids().orEmpty()) when (c.tagName) {
                     "attributes" -> {
@@ -290,13 +300,22 @@ object MusicXml {
                                     "stop" -> { val o = open.remove(key); val e = lastId[st]; if (o != null && e != null && o.second != e) spans[st] += Span(o.first, o.second, e) }
                                 }
                             }
+                            "octave-shift" -> {
+                                val key = "o$st-${d.getAttribute("number")}"
+                                when (d.getAttribute("type")) {
+                                    "down", "up" -> if (d.getAttribute("size").ifEmpty { "8" } == "8") pendingWedge += Triple(st, if (d.getAttribute("type") == "down") SpanType.OTTAVA_UP else SpanType.OTTAVA_DOWN, key) else warn += "Linha de duas oitavas (15ma) ignorada: as notas aparecem na altura real"
+                                    "stop" -> { val o = open.remove(key); val e = lastId[st]; if (o != null && e != null) spans[st] += Span(o.first, o.second, e) }
+                                }
+                            }
                             else -> {}
                         }
                     }
                     "note" -> {
-                        if (c.kid("grace") != null) { warn += "Apojaturas foram ignoradas"; continue }
+                        if (c.kid("grace") != null) { pitch(c, inst, shift, mi)?.let { graces.getOrPut(c.str("voice") ?: "1") { mutableListOf() } += it }; continue }
                         if (c.kid("cue") != null) { warn += "Notas guia foram ignoradas"; continue }
-                        if (c.kid("lyric") != null) warn += "Letras de música foram ignoradas"
+                        val lyrics = c.kids("lyric").associate { y -> ((y.getAttribute("number").toIntOrNull() ?: 1) - 1).coerceIn(0, 9) to
+                            (y.kids("text").joinToString(" ") { it.textContent.trim() }.replace(Regex("[\\s-]+"), "\u00a0").let { t -> if (t.isEmpty()) (if (y.kid("extend") != null) "_" else "") else if (y.str("syllabic") in listOf("begin", "middle")) "$t-" else t }) }
+                            .let { m -> List((m.keys.maxOrNull() ?: -1) + 1) { m[it].orEmpty() } }
                         val st = ((c.int("staff") ?: 1) - 1).coerceIn(0, nStaves - 1)
                         val len = ticks(c, div)
                         val pitch = pitch(c, inst, shift, mi)
@@ -336,7 +355,8 @@ object MusicXml {
                         val id = ids()
                         durs.forEachIndexed { i, d ->
                             buf.evs += Event(if (i == 0) id else ids(), d, listOfNotNull(pitch?.let { Note(it, tie || i < durs.lastIndex) }),
-                                if (i == 0) arts else emptySet(), if (i == 0 && dyn != null && dynStaff == st) dyn else null, if (i == 0) words else null)
+                                if (i == 0) arts else emptySet(), if (i == 0 && dyn != null && dynStaff == st) dyn else null, if (i == 0) words else null,
+                                if (i == 0 && pitch != null) graces.remove(c.str("voice") ?: "1").orEmpty().take(6) else emptyList(), if (i == 0 && pitch != null) lyrics else emptyList())
                         }
                         if (dynStaff == st) dyn = null
                         words = null
@@ -356,6 +376,7 @@ object MusicXml {
                     }
                     else -> {}
                 }
+                if (graces.isNotEmpty()) warn += "Apoggiaturas no fim do compasso ${mi + 1}, sem nota depois, foram ignoradas"
                 volta?.let { measures[mi] = measures[mi].copy(volta = it) }   // casa de vários compassos
                 val cap = time.ticks
                 if (me != null && maxAt in 1 until cap && (mi == 0 || me.getAttribute("implicit") == "yes")) measures[mi] = measures[mi].copy(length = maxOf(maxAt, measures[mi].length ?: 0))

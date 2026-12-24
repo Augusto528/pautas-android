@@ -14,12 +14,15 @@ sealed interface Mark {
     data class Dyn(override val id: Long) : OfEvent
     data class Words(override val id: Long) : OfEvent
     data class Tie(override val id: Long, val diatonic: Int) : OfEvent
+    data class Grace(override val id: Long, val index: Int) : OfEvent
+    data class Lyric(override val id: Long, val verse: Int) : OfEvent
     /** Quiáltera de que [id] faz parte. */
     data class Group(override val id: Long) : OfEvent
     /** Bandeirola ou barra de ligação: uma a menos em cada figura. */
     data class Flag(val ids: List<Long>) : Mark
     data class Line(val span: Span) : Mark
     data class ClefAt(val part: Int, val staff: Int, val measure: Int, val tick: Int) : Mark
+    data class Drawn(val id: Long) : Mark
     data class Key(val measure: Int) : Mark
     data class Time(val measure: Int) : Mark
     /** Barra no fim do compasso, com a repetição que houver. */

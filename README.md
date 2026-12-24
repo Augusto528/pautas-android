@@ -23,6 +23,10 @@ Cada pull request compila, roda os testes locais e repete o roteiro num emulador
 - **Apagar:** a borracha tira um símbolo de cada vez, sem levar os vizinhos: clave, armadura, fórmula, barra, acidente, ponto, ligadura, dinâmica, articulação ou uma nota só do acorde. A haste leva a figura toda. A bandeirola só sai se a nota mais longa couber no compasso.
 - **Navegar:** um dedo rola, dois dão zoom.
 - **Editar:** toque numa nota para selecionar, dois toques para o compasso inteiro; no modo Selecionar, arraste para mudar a altura ou marcar uma área. O botão da caneta também seleciona.
+- **Letra:** selecione a nota onde ela começa e toque em **Letra**. Espaço separa palavras, hífen separa sílabas, `_` prolonga e `*` pula uma nota.
+- **Apoggiatura:** no modo Inserir notas, ligue a apoggiatura e toque na altura desejada, junto da nota. **Oitavas** sobe e desce notas ou põe a linha 8va/8vb, que muda o som e deixa as notas no lugar.
+- **Som real:** no menu, com instrumentos transpositores. As alturas passam a ser as que soam; o MusicXML e o PDF de uma parte só continuam saindo nas alturas escritas.
+- **Anotar à mão:** desenho livre em azul, preso ao compasso, que o reconhecimento ignora. A borracha tira um traço por vez.
 - **Compasso:** toque num compasso e em "Compasso N" para clave, armadura, fórmula, repetições, andamento e inserir ou excluir.
 
 ## Atualizações
@@ -48,7 +52,8 @@ O formato exportado é o mesmo do app de iPad; `tools/recognizer/train.py` aceit
 - Figuras juntas (colcheias e semicolcheias ligadas, acordes, notas apertadas): 83% dos grupos certos por inteiro, contra 33% na 0.2.0. Os grupos foram montados com cabeças e hastes reais dessas pessoas e barras desenhadas por computador, porque o conjunto não traz grupos prontos. Colcheias soltas muito apertadas e escritas grandes são o ponto fraco (52%).
 - Claves e armaduras no meio da partitura, com escrita real de 20 pessoas fora do treino: clave de sol 98%, de dó 93%, de fá 88%; armaduras de dois a quatro acidentes, 87 a 88%. Um acidente sozinho continua sendo acidente: armadura de um só se escolhe pela tela do compasso.
 - Latência da caneta não medida num tablet de verdade.
-- Ainda não há letra de música, apoggiaturas, oitavas (8va) escritas nem visualização em som real.
+- Letra, apoggiaturas e linhas de oitava entram pela paleta, não pela caneta. Linhas de duas oitavas (15ma) e pausas de vários compassos ainda não existem.
+- Copiar e colar entre partituras exige que as duas estejam no mesmo modo de som real. Anotações à mão vão para a tela, o PDF e a impressão, mas não para o MusicXML.
 
 ## Organização
 

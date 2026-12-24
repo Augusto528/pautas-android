@@ -13,6 +13,7 @@ class PagePainter(context: Context) {
     private val music: Typeface = context.resources.getFont(R.font.bravura)
     private val glyph = Paint(FLAGS).apply { typeface = music; isLinearText = true }
     private val text = Paint(FLAGS).apply { isLinearText = true }
+    private val ink = Paint(FLAGS).apply { style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND; strokeJoin = Paint.Join.ROUND; strokeWidth = .28f }
     private val line = Paint(FLAGS).apply { style = Paint.Style.STROKE; strokeCap = Paint.Cap.BUTT }
     private val fill = Paint(FLAGS)
     private val path = Path()
@@ -36,6 +37,12 @@ class PagePainter(context: Context) {
                 path.cubicTo(p.x2 - d, p.y2 + inner, p.x1 + d, p.y1 + inner, p.x1, p.y1)
                 c.drawPath(path, fill)
             }
+            is Ink -> {
+                ink.color = if (color == INK || color == PRINT) NOTE else color
+                path.rewind(); path.moveTo(p.xs[0], p.ys[0]); if (p.xs.size == 1) path.lineTo(p.xs[0] + .01f, p.ys[0])
+                for (i in 1 until p.xs.size) path.lineTo(p.xs[i], p.ys[i])
+                c.drawPath(path, ink)
+            }
             is Text -> if (p.s.isNotEmpty()) {
                 text.textSize = p.size
                 text.typeface = Typeface.create(Typeface.SERIF, (if (p.bold) Typeface.BOLD else 0) or (if (p.italic) Typeface.ITALIC else 0))
@@ -48,6 +55,9 @@ class PagePainter(context: Context) {
     companion object {
         private const val FLAGS = Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG
         const val INK = 0xFF14161C.toInt()
+        const val PRINT = 0xFF000000.toInt()
+        /** Anotações à mão. */
+        const val NOTE = 0xFF2A6F97.toInt()
         const val GHOST = 0xFFD5D1C8.toInt()
     }
 }
