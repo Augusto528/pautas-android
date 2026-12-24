@@ -92,7 +92,7 @@ fun print(context: Context, score: Score, only: Int?, ids: () -> Long) {
 private fun pdf(context: Context, score: Score, only: Int?, out: OutputStream) {
     val layout = Engraver(score, only).layout()
     val painter = PagePainter(context)
-    val k = score.spaceMm / 25.4f * 72                 // espaços de pauta → pontos
+    val k = (if (score.landscape) 297 else 210) / 25.4f * 72 / layout.pages[0].w      // espaços de pauta → pontos
     val doc = PdfDocument()
     try {
         layout.pages.forEachIndexed { i, p ->

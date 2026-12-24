@@ -10,6 +10,7 @@ Requisitos: JDK 17 ou mais novo e o Android SDK (o Android Studio instala os doi
 gradlew :core:test            # testes do núcleo musical, não precisa do Android SDK
 gradlew :app:testDebugUnitTest      # fluxo pela interface, sem aparelho; telas em app/build/shots
 gradlew :app:connectedDebugAndroidTest   # caneta, áudio, PDF e WAV num tablet ou emulador ligado ao adb
+PAUTAS_VOLTAS=300 gradlew :core:test --tests "*FuzzTest*"   # procura longa de defeitos com edições, rabiscos e arquivos sorteados
 gradlew :app:assembleRelease  # gera app/build/outputs/apk/release/app-release.apk
 ```
 
@@ -64,18 +65,19 @@ O formato exportado é o mesmo do app de iPad; `tools/recognizer/train.py` aceit
 
 ## O que ainda é provisório
 
-- Letra miúda, com metade do tamanho da pauta: colcheias ligadas saem certas em 86% dos grupos (antes 71%) e notas apertadas em 87% (antes 36%). Acordes ligados pioraram, de 75% para 67%. Abaixo de 0,35 do tamanho não é lida; aproxime com dois dedos.
+- Letra miúda, com metade do tamanho da pauta: colcheias ligadas saem certas em 86% dos grupos (antes 71%) e notas apertadas em 87% (antes 36%). Acordes ligados são o ponto fraco: 69%. Abaixo de 0,35 do tamanho não é lida; aproxime com dois dedos.
 - Escrita em tamanhos de 0,8 a 2,3 vezes o da pauta: semibreve, mínima e semínima sozinhas acertam de 93 a 99%; ponto de aumento dado com um toque, de 91 a 99%; ponto desenhado como bolinha grande, de 74 a 93%.
 - Reconhecimento medido com escrita real de 20 pessoas fora do treino: 90,8% dos símbolos em compassos inteiros (a 0.2.0 fazia 91,7% na mesma medida). Pausa de semínima e fusas são os pontos fracos. Dinâmicas, acentos, fermatas e tercinas nunca foram medidos com escrita real.
 - Figuras juntas (colcheias e semicolcheias ligadas, acordes, notas apertadas): 83% dos grupos certos por inteiro, contra 33% na 0.2.0. Os grupos foram montados com cabeças e hastes reais dessas pessoas e barras desenhadas por computador, porque o conjunto não traz grupos prontos. Colcheias soltas muito apertadas e escritas grandes são o ponto fraco (52%).
 - Claves e armaduras no meio da partitura, com escrita real de 20 pessoas fora do treino: clave de sol 98%, de dó 93%, de fá 88%; armaduras de dois a quatro acidentes, 87 a 88%. Um acidente sozinho continua sendo acidente: armadura de um só se escolhe pela tela do compasso.
+- Partituras com pautas demais para a folha encolhem por inteiro até o maior sistema caber; numa sinfônica completa, as pautas ficam pequenas na folha A4.
+- Colar leva notas, ligaduras e garfos, mas não linhas de oitava nem cifras.
 - Latência da caneta não medida num tablet de verdade.
 - Letra, apoggiaturas e linhas de oitava entram pela paleta, não pela caneta. Linhas de duas oitavas (15ma) e pausas de vários compassos ainda não existem.
 - Copiar e colar entre partituras exige que as duas estejam no mesmo modo de som real. Anotações à mão vão para a tela, o PDF e a impressão, mas não para o MusicXML, nem para outro aparelho.
 - Não há sincronização automática: as partituras vão de um aparelho a outro por arquivo, e mudanças feitas nos dois lados não se juntam.
 - As cifras saem no áudio, mas não no MIDI. Sem o 7 escrito, 9, 11 e 13 só acrescentam a nota ao acorde; `7+` é a sétima maior.
 - Segno, coda, Fine e saltos entram pela tela do compasso, não pela caneta.
-
 - Cifras: 92% saem inteiras certas (tônica 94%, letra sozinha 96%), medido em 2.000 cifras montadas com letras e acidentes reais de pessoas fora do treino, mas escritos em papel ou soltos, não como cifras num tablet. O erro mais comum é trocar 6 por b. Dos símbolos musicais escritos acima da pauta, 3,6% viram cifra, quase todos o C de compasso quaternário. Sufixos com parênteses, `sus`, `add` e `dim` só digitados. Copiar e colar notas não leva as cifras.
 
 ## Organização

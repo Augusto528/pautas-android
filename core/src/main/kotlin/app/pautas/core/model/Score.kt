@@ -272,6 +272,9 @@ data class Score(
     @Transient
     val keys: List<Int> = measures.runningFold(0) { k, m -> m.key ?: k }.drop(1)
 
+    /** Só os primeiros [n] compassos, para mostrar o começo sem gravar a obra inteira. */
+    fun start(n: Int): Score = if (n >= measures.size) this else copy(measures = measures.take(n), drawings = drawings.filter { it.measure < n }, parts = parts.map { p -> p.copy(staves = p.staves.map { it.copy(bars = it.bars.take(n)) }) })
+
     /** Capacidade do compasso em ticks. */
     fun capacity(m: Int) = measures[m].length ?: times[m].ticks
 
@@ -279,7 +282,7 @@ data class Score(
     fun chordGrid(part: Int, staff: Int, m: Int): List<List<Int>> {
         val cap = capacity(m); val beat = times[m].beat
         val first = (bar(part, staff, m).voices.flatMap { v -> v.runningFold(0) { t, e -> t + e.ticks } } + (0 until cap step beat)).filter { it < cap }.distinct().sorted()
-        val steps = generateSequence(if (beat % TPQ != 0 && beat % (TPQ * 3 / 2) == 0) beat / 3 else beat / 2) { it / 2 }.takeWhile { it >= TPQ / 16 }
+        val steps = generateSequence(if (beat == TPQ * 12 / times[m].unit) beat / 3 else beat / 2) { it / 2 }.takeWhile { it >= TPQ / 16 }
         return listOf(first) + steps.map { (0 until cap step it).toList() }
     }
 

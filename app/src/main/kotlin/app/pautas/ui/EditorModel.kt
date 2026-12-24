@@ -97,6 +97,7 @@ class EditorModel(context: Context, private val library: Library, val id: String
 
     /** Aplica [f]; recusas viram mensagem. [merge] junta ao passo de desfazer anterior. */
     fun edit(merge: Boolean = false, f: Edits.(Score) -> Score): Boolean {
+        typed = null
         val old = score ?: return false
         val new = try { edits.f(old) } catch (e: EditException) { messages.trySend(e.message!!); return false }
         if (new === old) return true
@@ -105,8 +106,12 @@ class EditorModel(context: Context, private val library: Library, val id: String
         return true
     }
 
+    private var typed: String? = null
+    /** Edição de um campo de texto, a cada letra: tudo o que se digita de seguida no [field] é um passo só de desfazer. */
+    fun type(field: String, f: Edits.(Score) -> Score) { val go = typed == field; if (edit(go, f)) typed = field }
+
     private fun set(s: Score) {
-        score = s; layouts.trySend(s)
+        typed = null; score = s; layouts.trySend(s)
         canUndo = undoStack.isNotEmpty(); canRedo = redoStack.isNotEmpty()
         if (selection.isNotEmpty()) { val live = s.locate().map { it.second.id }.toHashSet(); selection = selection.filterTo(HashSet()) { it in live } }
         spot = spot?.takeIf { it.part < s.parts.size && it.measure < s.measures.size }
@@ -244,7 +249,9 @@ class EditorModel(context: Context, private val library: Library, val id: String
         val pitch = Pitch.ofDiatonic(dia, alter ?: edits.defaultAlter(d.score, l, dia))
         spot = at
         if (same != null && !restMode) edit { toggleNote(it, same.id, pitch) }
-        else { val e = Event(newId(), Duration(base, if (dotted && base != Base.N64) 1 else 0), if (restMode) emptyList() else listOf(Note(pitch))); if (edit { insert(it, l, e) }) selection = setOf(e.id) }
+        else { val e = Event(newId(), Duration(base, if (dotted && base != Base.N64) 1 else 0), if (restMode) emptyList() else listOf(Note(pitch)))
+            val rest = evs.firstOrNull { r -> r.isRest && ev(r)?.let { abs(it.x + .6f - x) < .95f } == true }
+            if (edit { s -> rest?.let { over(s, it.id, e) } ?: insert(s, l, e) }) selection = setOf(e.id) }
         alter = null
     }
 
@@ -288,13 +295,13 @@ class EditorModel(context: Context, private val library: Library, val id: String
             while (extra < 12 && SystemClock.uptimeMillis() - hoverAt < 150) { delay(100); extra++ }
             val d = doc ?: return@launch
             if (d.score !== score) return@launch            // a nova gravação agenda de novo
-            val page = pending[0].page
+            val page = pending.firstOrNull()?.page ?: return@launch         // a ponta de borracha da caneta pode ter levado o traço
             val fresh = pending.filter { it.page == page }
             val again = rejected.filter { r -> r.page == page && fresh.any { f -> close(r.stroke, f.stroke) } }
             val batch = again + fresh
             val r = withContext(Dispatchers.Default) { interpreter.apply(d.score, d.layout, page, batch.map { it.stroke }, voice) }
             // penStart cancela este trabalho; aqui a caneta está parada e a partitura não mudou
-            if (d.score !== score) { schedule(); return@launch }
+            if (d.score !== score || !pending.containsAll(fresh)) { schedule(); return@launch }
             pending.removeAll(fresh.toSet()); rejected.clear(); r.rejected.mapTo(rejected) { batch[it] }
             interpreter.accept(r)
             if (r.score !== d.score) edit { r.score }

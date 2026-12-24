@@ -307,7 +307,9 @@ class InkInterpreter(private val edits: Edits, private val newId: () -> Long, pr
                     val l = l0.copy(index = index)
                     val notes = n.heads().map { Note(pitch(it, l)) }.distinctBy { it.pitch.diatonic }.sortedBy { it.pitch }
                     val e = Event(newId(), n.value(), notes, n.arts.toSet())
-                    out = edits.insert(out, l, e)
+                    // em cima de uma pausa, a figura toma o lugar dela
+                    val rest = evs.firstOrNull { r -> r.isRest && layout.events[r.id]?.let { abs(it.x + .6f - n.x) < .6f + .35f * min(1f, hand) } == true }
+                    out = rest?.let { edits.over(out, it.id, e) } ?: edits.insert(out, l, e)
                     n.id = e.id; touched += e.id
                 }
                 if (n.id == 0L) n.failed = true

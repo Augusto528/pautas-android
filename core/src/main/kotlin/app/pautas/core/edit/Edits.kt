@@ -6,8 +6,8 @@ import kotlin.math.max
 /** Edição recusada; a mensagem vai para a tela. */
 class EditException(message: String) : Exception(message)
 
-/** Trecho copiado: para cada pauta selecionada, os eventos de cada compasso. */
-data class Clip(val staves: List<List<List<List<Event>>>>)
+/** Trecho copiado: para cada pauta selecionada, os eventos de cada compasso, com as ligaduras e os garfos entre eles. */
+data class Clip(val staves: List<List<List<List<Event>>>>, val spans: List<List<Span>> = emptyList())
 
 /**
  * Operações de edição. Todas são puras: recebem a partitura e devolvem outra (estrutura compartilhada),
@@ -84,15 +84,32 @@ class Edits(private val newId: () -> Long) {
         return best?.second ?: keyAlter(diatonic.mod(7), score.writtenKey(part, l.measure))
     }
 
-    /** Insere [e] na posição [l]; o que vem depois é deslocado e pausas finais cedem espaço. */
+    /** Insere [e] na posição [l]; o que vem depois é deslocado. Cedem espaço as pausas finais e, se não bastarem, as que vêm logo depois. */
     fun insert(score: Score, l: Loc, e: Event): Score {
         val cap = score.capacity(l.measure)
-        return score.editVoice(l) { v ->
+        return cleanSpans(score.editVoice(l) { v ->
             val out = v.toMutableList().apply { add(l.index.coerceIn(0, size), e) }
             while (out.sumOf { it.ticks } > cap && out.last().isRest && out.last().id != e.id) out.removeAt(out.lastIndex)
+            val next = out.indexOfFirst { it.id == e.id } + 1
+            while (out.sumOf { it.ticks } > cap && out.getOrNull(next)?.let { it.isRest && it.dur.tuplet == null } == true) {
+                out.removeAt(next)
+                val left = cap - out.sumOf { it.ticks }
+                if (left > 0 && next < out.size) out.addAll(next, restsAt(0, left, newId))
+            }
             if (out.sumOf { it.ticks } > cap) throw EditException("Não cabe no compasso ${l.measure + 1}")
             out
-        }
+        }, score)
+    }
+
+    /** Põe [e] no lugar da pausa [id] e, se ela for curta, das pausas seguintes; null quando não cabe ali. */
+    fun over(score: Score, id: Long, e: Event): Score? {
+        val l = find(score, id) ?: return null; val v = score.voice(l); val r = v[l.index]
+        if (!r.isRest) return null
+        if (r.dur.tuplet != null) return if (e.dur == r.dur.copy(tuplet = null)) cleanSpans(score.editVoice(l) { v.map { if (it.id == id) e.copy(dur = r.dur) else it } }, score) else null
+        var need = e.ticks; var k = l.index
+        while (need > 0 && k < v.size && v[k].isRest && v[k].dur.tuplet == null) need -= v[k++].ticks
+        if (need > 0 && (k < v.size || v.sumOf { it.ticks } + need > score.capacity(l.measure))) return null
+        return cleanSpans(score.editVoice(l) { v.take(l.index) + e + (if (need < 0) restsAt(0, -need, newId) else emptyList()) + v.drop(k) }, score)
     }
 
     /** Acrescenta (ou retira, se já existe) a altura no acorde. Numa pausa, transforma-a em nota. */
@@ -103,22 +120,27 @@ class Edits(private val newId: () -> Long) {
         else e.copy(notes = (e.notes + Note(pitch)).sortedBy { it.pitch })
     }
 
-    /** Notas viram pausas (removidas se no fim da voz); pausas são removidas. */
+    /** Notas viram pausas (removidas se no fim da voz); pausas são removidas. Uma quiáltera só some inteira, para não sobrar fração de tempo. */
     fun delete(score: Score, ids: Set<Long>): Score = cleanSpans(score.copy(parts = score.parts.map { part ->
         part.copy(staves = part.staves.map { st ->
             st.copy(bars = st.bars.map { b ->
                 if (b.voices.none { v -> v.any { it.id in ids } }) b
                 else b.copy(voices = b.voices.map { v ->
-                    val lastKept = v.indexOfLast { it.id !in ids }
-                    v.take(lastKept + 1).mapNotNull { e ->
-                        if (e.id !in ids) e
+                    val groups = v.filter { it.dur.tuplet != null }.groupBy { it.dur.tuplet!!.id }.values
+                    val gone = groups.filter { g -> g.any { it.id in ids } && g.all { it.id in ids || it.isRest } }
+                    val dead = ids + gone.flatten().map { it.id }; val first = gone.associateBy { it[0].id }
+                    val kept = groups.filter { it !in gone }.flatten().map { it.id }.toSet()
+                    val lastKept = v.indexOfLast { it.id !in dead || it.id in kept }
+                    v.take(lastKept + 1).flatMap { e ->
+                        first[e.id]?.let { g -> return@flatMap restsAt(0, g.sumOf { it.ticks }, newId) }
+                        if (gone.any { e in it }) emptyList() else listOfNotNull(if (e.id !in ids) e
                         else if (e.isRest && e.dur.tuplet == null) null
-                        else Event(e.id, e.dur)
+                        else Event(e.id, e.dur))
                     }
                 }.dropLastWhile { it.isEmpty() }.ifEmpty { listOf(emptyList()) })
             })
         })
-    }))
+    }), score)
 
     /**
      * Apaga cada símbolo de [marks] sozinho, sem levar os vizinhos. O que não pode sair (por exemplo, a única clave da pauta)
@@ -197,14 +219,19 @@ class Edits(private val newId: () -> Long) {
         }
     }
 
-    private fun cleanSpans(score: Score): Score {
+    /** Linha que perdeu uma ponta vai até a nota mais próxima que sobrou; sem notas para ligar, some. */
+    private fun cleanSpans(score: Score, old: Score): Score {
         val live = score.locate().filter { !it.second.isRest }.map { it.second.id }.toHashSet()
         val all = score.locate().map { it.second.id }.toHashSet()
-        return score.copy(parts = score.parts.map { p -> p.copy(staves = p.staves.map { st ->
-            if (st.spans.isEmpty()) st else st.copy(spans = st.spans.filter { sp ->
+        return score.copy(parts = score.parts.mapIndexed { pi, p -> p.copy(staves = p.staves.mapIndexed { si, st ->
+            if (st.spans.isEmpty()) st else st.copy(spans = st.spans.mapNotNull { sp ->
                 val ok = if (sp.type == SpanType.SLUR) live else all
-                sp.start in ok && sp.end in ok
-            })
+                if (sp.start in ok && sp.end in ok) return@mapNotNull sp
+                val bars = old.parts[pi].staves[si].bars
+                val v = (0 until bars.maxOf { it.voices.size }).map { v -> bars.flatMap { it.voices.getOrElse(v) { emptyList() } }.map { it.id } }.firstOrNull { sp.start in it && sp.end in it } ?: return@mapNotNull null
+                val left = v.subList(v.indexOf(sp.start), max(v.indexOf(sp.start), v.indexOf(sp.end)) + 1).filter { it in ok }
+                if (left.size < (if (sp.type.octave != 0) 1 else 2)) null else sp.copy(start = left.first(), end = left.last())
+            }.distinct())
         }) })
     }
 
@@ -227,7 +254,7 @@ class Edits(private val newId: () -> Long) {
         }
         val out = v.take(l.index) + e + after
         if (out.sumOf { it.ticks } > score.capacity(l.measure)) throw EditException("Não cabe no compasso ${l.measure + 1}")
-        return cleanSpans(score.editVoice(l) { out })
+        return cleanSpans(score.editVoice(l) { out }, score)
     }
 
     /** Move por graus da escala, respeitando a armadura. */
@@ -394,7 +421,6 @@ class Edits(private val newId: () -> Long) {
             val sum = locs.sumOf { it.second.ticks }
             val unit = Base.entries.firstOrNull { it.ticks * actual == sum }
                 ?: throw EditException("A seleção precisa somar $actual figuras iguais")
-            check(unit.ticks > 0)
             val t = Tuplet(actual, normal, newId())
             v.map { if (it.id in ids) it.copy(dur = it.dur.copy(tuplet = t)) else it }
         }
@@ -405,16 +431,15 @@ class Edits(private val newId: () -> Long) {
     // ---- área de transferência ----
 
     fun copy(score: Score, ids: Set<Long>): Clip {
-        val staves = score.parts.flatMap { it.staves }.map { st ->
-            st.bars.map { b -> b.voices.map { v -> v.filter { it.id in ids } } }
-        }.filter { st -> st.any { b -> b.any { it.isNotEmpty() } } }
+        val from = score.parts.flatMap { it.staves }.filter { st -> st.bars.any { b -> b.voices.any { v -> v.any { it.id in ids } } } }
+        val staves = from.map { st -> st.bars.map { b -> b.voices.map { v -> v.filter { it.id in ids } } } }
         if (staves.isEmpty()) return Clip(emptyList())
         val first = staves.minOf { st -> st.indexOfFirst { b -> b.any { it.isNotEmpty() } } }
         val last = staves.maxOf { st -> st.indexOfLast { b -> b.any { it.isNotEmpty() } } }
-        return Clip(staves.map { it.subList(first, last + 1) })
+        return Clip(staves.map { it.subList(first, last + 1) }, from.map { st -> st.spans.filter { it.type.octave == 0 && it.start in ids && it.end in ids } })
     }
 
-    /** Cola a partir de [at]: o primeiro compasso entra na posição, os demais substituem os compassos seguintes. */
+    /** Cola a partir de [at]: o primeiro compasso entra na posição, os do meio são substituídos e, no último, fica o que vem depois do trecho colado. */
     fun paste(score: Score, clip: Clip, at: Loc): Score {
         if (clip.staves.isEmpty()) return score
         val flat = score.parts.flatMapIndexed { p, part -> part.staves.indices.map { p to it } }
@@ -423,27 +448,34 @@ class Edits(private val newId: () -> Long) {
         var out = if (need > score.measures.size) addMeasures(score, score.measures.size, need - score.measures.size) else score
         clip.staves.forEachIndexed { i, bars ->
             val (p, s) = flat.getOrNull(start + i) ?: return@forEachIndexed
+            val new = HashMap<Long, Long>()
             bars.forEachIndexed { b, voices ->
                 voices.forEachIndexed { v, evs ->
                     if (evs.isNotEmpty()) {
-                        val fresh = refresh(evs)
+                        val fresh = refresh(evs, new)
                         val l = Loc(p, s, at.measure + b, v, if (b == 0) at.index else 0)
                         out = if (b == 0) fresh.foldIndexed(out) { k, sc, e -> insert(sc, l.copy(index = l.index.coerceAtMost(sc.voice(l).size - k) + k), e) }
-                        else out.editVoice(l) { _ ->
-                            if (fresh.sumOf { it.ticks } > out.capacity(l.measure)) throw EditException("Não cabe no compasso ${l.measure + 1}")
-                            fresh
+                        else out.editVoice(l) { old ->
+                            val len = fresh.sumOf { it.ticks }
+                            if (len > out.capacity(l.measure)) throw EditException("Não cabe no compasso ${l.measure + 1}")
+                            if (b < bars.lastIndex) return@editVoice fresh
+                            val on = old.runningFold(0) { t, e -> t + e.ticks }
+                            val cut = old.filterIndexed { k, e -> on[k] < len && e.dur.tuplet != null }.map { it.dur.tuplet!!.id }
+                            val rest = old.filterIndexed { k, e -> on[k] >= len && e.dur.tuplet?.id !in cut }
+                            fresh + (if (rest.isEmpty()) emptyList() else restsAt(len, on[old.indexOf(rest[0])], newId) + rest)
                         }
                     }
                 }
             }
+            clip.spans.getOrNull(i)?.let { l -> out = out.editStaff(p, s) { st -> st.copy(spans = st.spans + l.map { it.copy(start = new.getValue(it.start), end = new.getValue(it.end)) }) } }
         }
-        return cleanSpans(out)
+        return cleanSpans(out, score)
     }
 
-    /** Copia com identificadores novos, mantendo os grupos de quiálteras. */
-    private fun refresh(evs: List<Event>): List<Event> {
+    /** Copia com identificadores novos, anotados em [new], mantendo os grupos de quiálteras. */
+    private fun refresh(evs: List<Event>, new: MutableMap<Long, Long>): List<Event> {
         val groups = HashMap<Long, Long>()
-        return evs.map { e -> e.copy(id = newId(), dur = e.dur.copy(tuplet = e.dur.tuplet?.let { t -> t.copy(id = groups.getOrPut(t.id) { newId() }) })) }
+        return evs.map { e -> e.copy(id = newId().also { new[e.id] = it }, dur = e.dur.copy(tuplet = e.dur.tuplet?.let { t -> t.copy(id = groups.getOrPut(t.id) { newId() }) })) }
     }
 
     // ---- compassos ----
@@ -471,16 +503,18 @@ class Edits(private val newId: () -> Long) {
         if (to + 1 < ms.size) {
             val t = (from..to).mapNotNull { ms[it].time }.lastOrNull()
             val k = (from..to).mapNotNull { ms[it].key }.lastOrNull()
-            val b = (from..to).mapNotNull { ms[it].bpm }.lastOrNull()
-            ms[to + 1] = ms[to + 1].let { it.copy(time = it.time ?: t, key = it.key ?: k, bpm = it.bpm ?: b) }
+            val b = ms.subList(from, to + 1).lastOrNull { it.bpm != null }
+            ms[to + 1] = ms[to + 1].let { it.copy(time = it.time ?: t, key = it.key ?: k, bpm = it.bpm ?: b?.bpm, tempoText = it.tempoText ?: b?.tempoText?.takeIf { _ -> it.bpm == null }) }
         } else ms[from - 1] = ms[from - 1].copy(barline = ms[to].barline)
         ms.subList(from, to + 1).clear()
         return cleanSpans(score.copy(measures = ms, drawings = score.drawings.filter { it.measure !in from..to }.map { if (it.measure > to) it.copy(measure = it.measure - (to - from + 1)) else it }, parts = score.parts.map { p -> p.copy(staves = p.staves.map { st ->
             val clef = st.bars.subList(from, to + 1).mapNotNull { it.changes.lastOrNull()?.clef ?: it.clef }.lastOrNull()
             val bars = st.bars.toMutableList().apply { subList(from, to + 1).clear() }
             if (clef != null && from < bars.size && bars[from].clef == null) bars[from] = bars[from].copy(clef = clef)
-            st.copy(bars = bars)
-        }) }))
+            // a clave do primeiro compasso é a da pauta
+            val start = bars[0].clef
+            if (from == 0 && start != null) st.copy(clef = start, bars = bars.mapAt(0) { it.copy(clef = null) }) else st.copy(bars = bars)
+        }) }), score)
     }
 
     fun editMeasure(score: Score, m: Int, f: (Measure) -> Measure) = score.copy(measures = score.measures.mapAt(m, f))
@@ -557,7 +591,7 @@ class Edits(private val newId: () -> Long) {
                 val mine = clefs.filter { (t, _) -> t >= news[i] && (t < news[i + 1] || i == count - 1) }.map { (t, c) -> ClefChange(t - news[i], c) }
                 Bar(vs, mine.firstOrNull { it.tick == 0 }?.clef, mine.filter { it.tick > 0 }, chords.filter { (t, _) -> t >= news[i] && t < news[i + 1] }.map { (t, c) -> ChordAt(t - news[i], c) })
             } + st.bars.drop(m + count))
-        }) })))
+        }) }), s))
     }
 
     /** Distribui [stream] em compassos de capacidade [caps], partindo e ligando notas que atravessam a barra. */

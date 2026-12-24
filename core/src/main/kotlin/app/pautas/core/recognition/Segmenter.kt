@@ -123,7 +123,7 @@ class Segmenter(private val net: SymbolNet) {
                 if (if (up) dx > .3f else dx < -.3f) return null
                 if (if (up) h.cy < t.ya + .8f else h.cy > t.yb - .8f) return null        // ali fica a bandeirola
                 val far = abs(h.cy - (if (up) t.yb else t.ya))
-                val ok = if (b == null) p > .6f && g < (if (far < .9f) 1.05f else .85f) || p > .15f && g < .65f && far < .9f else p > .5f && g < 1.2f || g < 1.1f && far < 1.2f || p > .15f && g < .4f
+                val ok = if (b == null) p > .6f && g < (if (far < .9f) 1.05f else .85f) || p > .15f && g < .65f && far < .9f else p > .5f && g < 1.2f || g < 1.1f && far < 1.2f || g < .75f
                 return if (ok) g else null
             }
             val by = heads.groupBy { h -> stems.filter { fit(h, it) != null }.minByOrNull { gap(h, it) } }
@@ -147,7 +147,7 @@ class Segmenter(private val net: SymbolNet) {
                 fun shape(g: List<H>) = g.map { it.s }.let { f -> NoteShape((f.minOf { it.x0 } + f.maxOf { it.x1 }) / 2, HeadFinder.middle(*f.toTypedArray()), up) }
                 val first = if (own != null) null else if (up) groups.last() else groups.first()
                 if (b != null || first != null && by[t].orEmpty().size == left.count { i -> i != t.stroke && near(st[i], s) }) {
-                                        take(if (b == null && kind(first!!) == "Whole-Note") "Half-Note" else "Quarter-Note", listOf(t.stroke) + first.orEmpty().map { it.i }, .9f, if (first == null) own else shape(first))
+                    take(if (b == null && kind(first!!) == "Whole-Note") "Half-Note" else "Quarter-Note", listOf(t.stroke) + first.orEmpty().map { it.i }, .9f, if (first == null) own else shape(first))
                 }
                 for (g in groups) if (g !== first) take(kind(g), g.map { it.i }, g.maxOf { max(it.head, it.whole) }, shape(g)).also { cost -= GROUP - .1f }
             }

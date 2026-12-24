@@ -283,6 +283,16 @@ class AppTest {
 
     private fun pad(v: View): TrainingPad? = v as? TrainingPad ?: (v as? ViewGroup)?.let { g -> (0 until g.childCount).firstNotNullOfOrNull { pad(g.getChildAt(it)) } }
 
+    @Test fun `andamento digitado desfaz de uma vez e traco apagado antes da leitura nao derruba`() {
+        val id = library.create(app.pautas.core.edit.Edits { 1L }.newScore("x", "", listOf("flute"), bars = 2)); val m = app.pautas.ui.EditorModel(rule.activity, library, id); until(10_000) { m.doc != null }
+        val old = m.score!!.measures[0].tempoText; fun type(t: String) = m.type("x") { s -> editMeasure(s, 0) { it.copy(tempoText = t) } }
+        type("L"); type("Le"); type("Lento"); m.undo(); assertEquals(old, m.score!!.measures[0].tempoText); assertEquals(false, m.canUndo)
+        until(10_000) { m.doc!!.score === m.score }
+        m.penEnd(app.pautas.ui.PageStroke(0, app.pautas.core.recognition.Stroke(FloatArray(9) { 30f + it * .1f }, FloatArray(9) { 30f }))); m.pending.clear()
+        repeat(30) { shadowOf(Looper.getMainLooper()).idleFor(100, TimeUnit.MILLISECONDS) }
+        assertEquals(0, m.rejected.size); m.close()
+    }
+
     @Test fun `treinar com a propria letra`() {
         rule.onNodeWithText("Treinar com minha letra").performClick()
         until(20000) { rule.onAllNodesWithText("Começar").fetchSemanticsNodes().isNotEmpty() }

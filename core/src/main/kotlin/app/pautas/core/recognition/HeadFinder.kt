@@ -42,17 +42,16 @@ object HeadFinder {
             }
         }
         fun stem(y: Float) = bx + bk * (y - (y0 + y1) / 2)
-        class Side(val idx: List<Int>)
         val r = ((y1 - y0) * .42f).coerceAtMost(1.7f)
         val off = px.indices.filter { abs(px[it] - stem(py[it])) > .2f }
-        val low = Side(off.filter { py[it] > y1 - r }); val high = Side(off.filter { py[it] < y0 + r })
-        val up = if (!flagged) low.idx.size >= high.idx.size
+        val low = off.filter { py[it] > y1 - r }; val high = off.filter { py[it] < y0 + r }
+        val up = if (!flagged) low.size >= high.size
         else {
             // haste para cima: cabeça embaixo à esquerda e bandeirola em cima à direita
-            val lowLeft = low.idx.count { px[it] < stem(py[it]) }; val lowRight = low.idx.size - lowLeft
-            lowLeft > lowRight && lowLeft * STEP > .25f || high.idx.isEmpty()
+            val lowLeft = low.count { px[it] < stem(py[it]) }; val lowRight = low.size - lowLeft
+            lowLeft > lowRight && lowLeft * STEP > .25f || high.isEmpty()
         }
-        val side = (if (up) low else high).idx.let { all ->
+        val side = (if (up) low else high).let { all ->
             if (flagged && up) all.filter { px[it] < stem(py[it]) + .3f } else if (flagged) all.filter { py[it] < y0 + r * .7f } else all
         }.ifEmpty { return NoteShape(stem(if (up) y1 else y0), if (up) y1 else y0, up) }
         // meio entre os percentis 8 e 92: resiste a rabiscos que escapam da cabeça

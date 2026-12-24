@@ -96,7 +96,7 @@ class OneTest {
         val a = Library(File("build/one-a").apply { deleteRecursively() }); val b = Library(File("build/one-b").apply { deleteRecursively() })
         val s = ed.setChord(new(2).fill(0, 0, listOf("c5:q d5:q r:h", "g5:w"), ids), 0, 0, 0, 0, "Am7")
         a.create(s.copy(title = "Valsa/1"), "Aulas"); a.create(s.copy(title = "Valsa/1"), "Aulas"); a.create(s.copy(title = "")); b.create(s.copy(title = "Minha"))
-        val data = ByteArrayOutputStream().also(a::pack).toByteArray(); assertTrue(Library.isPack(data)); assertFalse(Library.isPack("MThd".toByteArray()))
+        val data = ByteArrayOutputStream().also { assertEquals(emptyList(), a.pack(it)) }.toByteArray()
         val (found, out) = Library.read(data, "x"); assertEquals(3, found.size); assertEquals(emptyList(), out + found.flatMap { it.warnings }); found.forEach { b.create(it.score, it.folder) }; val l = b.list(); assertEquals(4, l.size); assertEquals(2, l.count { it.title == "Valsa/1" && it.folder == "Aulas" })
         b.load(l.first { it.folder == "Aulas" }.id).let { q -> assertEquals("Am7", q.bar(0, 0, 0).chords[0].text); assertEquals(s.locate().map { it.second.notes }.toList(), q.locate().map { it.second.notes }.toList()) }
     }

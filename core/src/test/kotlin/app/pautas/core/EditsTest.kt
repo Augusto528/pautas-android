@@ -31,12 +31,13 @@ class EditsTest {
         assertFailsWith<EditException> { ed.insert(score("c4:w"), at(0, 1), parse("d4:q", ids)[0]) }
     }
 
-    @Test fun `apagar troca nota por pausa e limpa ligaduras`() {
+    @Test fun `apagar troca nota por pausa e encurta a ligadura`() {
         var s = score("c4:q d4:q e4:q f4:q")
         s = ed.toggleSpan(s, s.v(0).map { it.id }.toSet(), SpanType.SLUR)
         assertEquals(1, s.parts[0].staves[0].spans.size)
         s = ed.delete(s, setOf(s.v(0)[3].id))
-        assertEquals("c4:QUARTER d4:QUARTER e4:QUARTER", s.show(0)); assertTrue(s.parts[0].staves[0].spans.isEmpty())
+        assertEquals("c4:QUARTER d4:QUARTER e4:QUARTER", s.show(0)); assertEquals(listOf(Span(SpanType.SLUR, s.v(0)[0].id, s.v(0)[2].id)), s.parts[0].staves[0].spans)
+        assertTrue(ed.delete(s, setOf(s.v(0)[1].id, s.v(0)[2].id)).parts[0].staves[0].spans.isEmpty())
         s = ed.delete(s, setOf(s.v(0)[1].id))
         assertEquals("c4:QUARTER r:QUARTER e4:QUARTER", s.show(0))
         s = ed.delete(s, setOf(s.v(0)[1].id))
