@@ -11,6 +11,7 @@ import java.io.IOException
 object Midi {
     private const val DIV = 480
     private const val SCALE = TPQ / DIV
+    private const val MAX_BEATS = 20_000        // mais de duas horas de música
 
     // ------------------------------------------------------------ exportação
 
@@ -73,7 +74,7 @@ object Midi {
 
     // ------------------------------------------------------------ importação
 
-    private class N(val key: Int, val vel: Int, val start: Int, var end: Int)
+    private class N(val key: Int, val start: Int, var end: Int)
     private class Src(var name: String = "", val byChannel: MutableMap<Int, MutableList<N>> = sortedMapOf(), val program: MutableMap<Int, Int> = HashMap())
 
     /** Lê um SMF e quantiza em semicolcheias ou tercinas de colcheia, uma voz por pauta. */
@@ -182,14 +183,14 @@ object Midi {
                 var i = 0; var now = 0L; var st = 0
                 val on = HashMap<Int, N>()
                 fun u() = d[i++].toInt() and 0xFF
-                fun vl(): Int { var v = 0; do { val b = u(); v = (v shl 7) or (b and 0x7F) } while (b and 0x80 != 0); return v }
+                fun vl(): Int { var v = 0; do { val b = u(); v = (v shl 7) or (b and 0x7F) } while (b and 0x80 != 0); if (v < 0) throw IOException("Arquivo MIDI corrompido"); return v }
                 while (i < d.size) {
-                    now += vl(); val t = (now * TPQ / div).toInt()
+                    now += vl(); if (now / div > MAX_BEATS) throw IOException("Arquivo MIDI longo demais"); val t = (now * TPQ / div).toInt()
                     if (d[i].toInt() and 0x80 != 0) st = u()
                     val c = st and 15
                     when (st shr 4) {
                         8, 9 -> { val k = u(); val v = u(); on.remove(c * 128 + k)?.end = t
-                            if (st shr 4 == 9 && v > 0) N(k, v, t, t + TPQ / 4).let { x -> on[c * 128 + k] = x; src.byChannel.getOrPut(c) { mutableListOf() }.add(x) } }
+                            if (st shr 4 == 9 && v > 0) N(k, t, t + TPQ / 4).let { x -> on[c * 128 + k] = x; src.byChannel.getOrPut(c) { mutableListOf() }.add(x) } }
                         10, 11, 14 -> i += 2
                         12 -> { val p = u(); src.program.putIfAbsent(c, p) }
                         13 -> i++
@@ -197,7 +198,7 @@ object Midi {
                             val type = u(); val l = vl(); val b = d.copyOfRange(i, i + l); i += l
                             when (type) {
                                 3 -> if (src.name.isEmpty()) src.name = b.decodeToString()
-                                0x51 -> tempos[t] = Math.round(6e8 / ((b[0].toInt() and 255 shl 16) or (b[1].toInt() and 255 shl 8) or (b[2].toInt() and 255))) / 10.0
+                                0x51 -> tempos[t] = Math.round(6e8 / ((b[0].toInt() and 255 shl 16) or (b[1].toInt() and 255 shl 8) or (b[2].toInt() and 255)).coerceAtLeast(1)).div(10.0).coerceIn(10.0, 400.0)
                                 0x58 -> if (b[1] in 0..5 && b[0] in 1..32) times[t] = TimeSig(b[0].toInt(), 1 shl b[1].toInt())
                                 0x59 -> keys[t] = b[0].toInt().coerceIn(-7, 7)
                             }

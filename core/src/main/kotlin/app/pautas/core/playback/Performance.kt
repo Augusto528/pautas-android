@@ -54,16 +54,18 @@ class Performance(val notes: List<PlayNote>, val bars: List<PlayBar>, val tempos
                     from = i; pass = 1
                     continue
                 }
-                if (m.volta == null && i > 0 && ms[i - 1].volta != null) { from = i; pass = 1 }
+                if (m.volta == null && i > 0 && ms[i - 1].volta != null && from != i) { from = i; pass = 1 }
                 out += i
                 if (m.repeatEnd) {
-                    if (m.volta != null || pass == 1) { pass++; i = from; continue }
+                    // a última casa não volta: não há outra para a passagem seguinte
+                    val again = if (m.volta == null) pass == 1 else m.volta == 1 || ms.drop(i + 1).takeWhile { it.volta != null }.any { it.volta!! > m.volta }
+                    if (again) { pass++; i = from; continue }
                     from = i + 1; pass = 1
                 }
                 if (m.jump != null) { jump = m.jump; i = if (jump.segno) (i downTo 0).firstOrNull { ms[it].segno } ?: 0 else 0; continue }
                 i++
             }
-            return out
+            return out.ifEmpty { ms.indices.toList() }
         }
 
         fun of(score: Score): Performance {
@@ -167,7 +169,8 @@ class Performance(val notes: List<PlayNote>, val bars: List<PlayBar>, val tempos
                             if (Articulation.TRILL in a && !part.inst.drums) {
                                 val d = n.pitch.diatonic + 1
                                 val up = score.sounding(part, Pitch.ofDiatonic(d, keyAlter(d.mod(7), key)))
-                                val step = TPQ / 8
+                                val step = minOf(TPQ / 8, e.ticks)
+                                held?.let { out += it }
                                 for (q in 0 until e.ticks / step) out += PlayNote(p, if (q % 2 == 0) k else up, vl, s + q * step, s + (q + 1) * step)
                                 continue
                             }

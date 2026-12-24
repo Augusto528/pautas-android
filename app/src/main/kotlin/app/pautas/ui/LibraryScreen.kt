@@ -102,7 +102,9 @@ fun LibraryScreen(library: Library, onTrain: () -> Unit, onOpen: (String) -> Uni
     var packing by remember { mutableStateOf(false) }
     /** Junta a biblioteca num arquivo e abre a lista de apps que podem recebê-lo. */
     fun carry() { packing = true; scope.launch {
-        try { withContext(Dispatchers.IO) { EditorModel.awaitSaves(); prepare(context, listOf("pautas-biblioteca.zip" to library::pack)) }.let { send(context, it, "application/zip") } }
+        try { var bad = emptyList<String>()
+            withContext(Dispatchers.IO) { EditorModel.awaitSaves(); prepare(context, listOf("pautas-biblioteca.zip" to { o -> bad = library.pack(o) })) }.let { send(context, it, "application/zip") }
+            if (bad.isNotEmpty()) notice = "Ficaram de fora, porque não abriram: ${bad.joinToString(", ")}" to null }
         catch (e: Exception) { if (e is kotlinx.coroutines.CancellationException) throw e; notice = "Não foi possível juntar as partituras: ${e.message}" to null }
         packing = false
     } }
@@ -205,8 +207,7 @@ private fun Music(library: Library, s: ScoreInfo, w: Float, h: Float, modifier: 
         val px = constraints.maxWidth; val key = "${s.id} ${s.modified} $px $w"
         // chave nova, estado novo: o produceState guardaria a miniatura anterior
         val image by key(key) { produceState(thumbs[key]) { if (value == null) value = withContext(engraving) { try {
-            // shortcut: grava a partitura inteira para mostrar o começo; cortar os compassos se uma biblioteca de obras longas demorar
-            val l = Engraver(library.load(s.id)).layout(); val page = l.pages[0]; val b = Bitmap.createBitmap(px, (px * h / w).toInt(), Bitmap.Config.ARGB_8888)
+            val l = Engraver(library.load(s.id).start(24)).layout(); val page = l.pages[0]; val b = Bitmap.createBitmap(px, (px * h / w).toInt(), Bitmap.Config.ARGB_8888)
             android.graphics.Canvas(b).run { scale(px / w, px / w); val y = l.systems.firstOrNull()?.staves?.firstOrNull()?.y ?: 0f
                 translate(-4f, 7.5f - y); PagePainter(context).draw(this, page.prims.filter { it !is app.pautas.core.layout.Text || it.y > y - 6 }) }     // sem o título, que já vem embaixo
             b.asImageBitmap().also { thumbs.put(key, it) }

@@ -135,7 +135,7 @@ object MusicXml {
                                 sb.append("<duration>${e.ticks}</duration>")
                                 if (stop) sb.append("""<tie type="stop"/>"""); if (n.tie) sb.append("""<tie type="start"/>""")
                                 sb.append(tail).append(shape).append(mod)
-                                if (part.inst.drums && Instrument.drumCross(p)) sb.append("<notehead>x</notehead>")
+                                if (part.inst.drums && Instrument.drumCross(p)) sb.append(if (p.diatonic == 39 && p.alter > 0) "<notehead>circle-x</notehead>" else "<notehead>x</notehead>")        // chimbal aberto
                                 sb.append(staff)
                                 val nots = (if (stop) """<tied type="stop"/>""" else "") + (if (n.tie) """<tied type="start"/>""" else "") + if (ni == 0) shared else ""
                                 if (nots.isNotEmpty()) sb.append("<notations>$nots</notations>")
@@ -470,7 +470,7 @@ object MusicXml {
         private fun ticks(e: Element, div: Int) = Math.round((e.str("duration")?.toDoubleOrNull() ?: 0.0) * TPQ / div).toInt()
 
         private fun pitch(c: Element, inst: Instrument, shift: Int, m: Int): Pitch? {
-            c.kid("unpitched")?.let { u -> return Pitch("CDEFGAB".indexOf(u.str("display-step") ?: "B").coerceAtLeast(0), u.int("display-octave") ?: 4) }
+            c.kid("unpitched")?.let { u -> return Pitch("CDEFGAB".indexOf(u.str("display-step") ?: "B").coerceAtLeast(0), u.int("display-octave") ?: 4).let { if (it.diatonic == 39 && c.str("notehead") == "circle-x") it.copy(alter = 1) else it } }
             val p = c.kid("pitch") ?: return null
             val r = Pitch("CDEFGAB".indexOf(p.str("step") ?: "C").coerceAtLeast(0), p.int("octave") ?: 4, (p.int("alter") ?: 0).coerceIn(-2, 2))
             return if (shift == 0) r else Pitch.ofMidi(r.midi + shift)

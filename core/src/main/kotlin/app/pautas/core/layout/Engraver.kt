@@ -99,6 +99,9 @@ class Engraver(private val score: Score, private val only: Int? = null) {
             y += height + 4f
             from = to
         }
+        // pautas demais para a folha: a partitura inteira encolhe até o maior sistema caber
+        val room = pageH - margin - (systems.firstOrNull()?.top ?: margin); val tall = systems.maxOf { it.bottom - it.top }
+        if (tall > room) return Engraver(score.copy(spaceMm = score.spaceMm * (room / tall).coerceIn(.2f, .97f)), only).layout()
         pages.forEachIndexed { i, p -> if (i > 0) p.prims += Text("${i + 1}", pageW / 2, pageH - margin / 2, 1.6f, Align.CENTER) }
         return Layout(pages, systems, events, clefs, ottavas)
     }

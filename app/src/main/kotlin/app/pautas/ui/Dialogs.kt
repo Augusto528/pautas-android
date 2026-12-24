@@ -194,8 +194,8 @@ fun MeasureDialog(m: EditorModel, s: Score, at: Spot, onClose: () -> Unit) {
             onClose(); m.clefSpot = ClefSpot(at.part, at.staff, i, sel?.let { l -> s.voice(l).take(l.index).sumOf { it.ticks } } ?: 0)
         }, Modifier.fillMaxWidth()) { Text("Clave de ${s.parts[at.part].name}") }
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            BpmField(ms.bpm, Modifier.weight(1f)) { b -> if (b != null || i > 0) change { it.copy(bpm = b) } }
-            OutlinedTextField(tempo, { t -> tempo = t; change { it.copy(tempoText = t.trim().ifEmpty { null }) } }, Modifier.weight(1f), label = { Text("Andamento (texto)") }, placeholder = { Text("Allegro") }, singleLine = true)
+            BpmField(ms.bpm, Modifier.weight(1f)) { b -> if (b != null || i > 0) m.type("bpm $i") { s -> editMeasure(s, i) { it.copy(bpm = b) } } }
+            OutlinedTextField(tempo, { t -> tempo = t; m.type("andamento $i") { s -> editMeasure(s, i) { it.copy(tempoText = t.trim().ifEmpty { null }) } } }, Modifier.weight(1f), label = { Text("Andamento (texto)") }, placeholder = { Text("Allegro") }, singleLine = true)
         }
         Toggle("Início de repetição", ms.repeatStart) { v -> change { it.copy(repeatStart = v) } }
         Toggle("Fim de repetição", ms.repeatEnd) { v -> change { it.copy(repeatEnd = v) } }

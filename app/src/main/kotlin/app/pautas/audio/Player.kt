@@ -1,6 +1,9 @@
 package app.pautas.audio
 
+import android.content.BroadcastReceiver
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.media.AudioAttributes
 import android.media.AudioFocusRequest
 import android.media.AudioFormat
@@ -24,7 +27,11 @@ class Player(private val context: Context, private val onEnd: () -> Unit) {
     private val am = context.getSystemService(AudioManager::class.java)
     private val attrs = AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_MUSIC).build()
     private val focus = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN).setAudioAttributes(attrs)
-        .setOnAudioFocusChangeListener { if (it < 0) pause() }.build()
+        .setOnAudioFocusChangeListener { if (it < 0) { pause(); onEnd() } }.build()
+
+    // fone tirado no meio da música: para, em vez de passar a tocar alto pelo tablet
+    private val noisy = object : BroadcastReceiver() { override fun onReceive(c: Context, i: Intent) { pause(); onEnd() } }
+    private var listening = false
 
     private class Session(val mixer: Mixer, val synth: SoundFont) { @Volatile var run = true; @Volatile var heard = 0.0 }
     @Volatile private var session: Session? = null
@@ -40,7 +47,6 @@ class Player(private val context: Context, private val onEnd: () -> Unit) {
     var loop = false
         set(v) { field = v; session?.mixer?.loop = v }
 
-    val playing get() = session?.run == true
     val performance get() = session?.mixer?.perf
 
     /** Posição que está soando agora, em segundos do andamento escrito. */
@@ -50,20 +56,19 @@ class Player(private val context: Context, private val onEnd: () -> Unit) {
     fun play(score: Score, count: Boolean = false, range: (Performance) -> Pair<Double, Double?>) {
         pause()
         if (am.requestAudioFocus(focus) != AudioManager.AUDIOFOCUS_REQUEST_GRANTED) { onEnd(); return }
+        context.registerReceiver(noisy, IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY)); listening = true
         thread = Thread({ run(score, count, range) }, "pautas-audio").apply { start() }
     }
 
     fun balance(score: Score) { session?.let { s -> synchronized(s) { s.mixer.balance(score) } } }
 
-    /** Para e devolve a posição. */
-    fun pause(): Double {
-        val at = position
+    fun pause() {
         stopping = true
         session?.run = false
         thread?.join(2000); thread = null
         stopping = false
         am.abandonAudioFocusRequest(focus)
-        return at
+        if (listening) { context.unregisterReceiver(noisy); listening = false }
     }
 
     @Volatile private var stopping = false

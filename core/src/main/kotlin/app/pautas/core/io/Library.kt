@@ -62,10 +62,12 @@ class Library(private val root: File) {
 
     fun loadVersion(v: Version): Score = decode(v.file.readText())
 
-    /** Todas as partituras em MusicXML, uma por arquivo, nas pastas em que estão: o formato que o Pautas de outro aparelho lê. */
-    fun pack(out: java.io.OutputStream) = java.util.zip.ZipOutputStream(out).use { z ->
+    /** Todas as partituras em MusicXML, uma por arquivo, nas pastas em que estão: o formato que o Pautas de outro aparelho lê. Devolve os títulos das que não abriram. */
+    fun pack(out: java.io.OutputStream): List<String> = java.util.zip.ZipOutputStream(out).use { z ->
         val names = FileNames()
-        for (i in list()) { val s = load(i.id); z.putNextEntry(java.util.zip.ZipEntry("${names.next(s.title, i.folder)}.musicxml")); z.write(xml(s)); z.closeEntry() }
+        val bad = mutableListOf<String>()
+        for (i in list()) { val s = try { load(i.id) } catch (e: IOException) { bad += i.title; continue }; z.putNextEntry(java.util.zip.ZipEntry("${names.next(s.title, i.folder)}.musicxml")); z.write(xml(s)); z.closeEntry() }
+        bad
     }
 
     /** Põe [score] no lugar da partitura [id]; a anterior fica nas versões dela. */
@@ -83,7 +85,7 @@ class Library(private val root: File) {
         private fun isScore(path: String) = !path.startsWith("__MACOSX") && !path.substringAfterLast('/').startsWith(".") && path.substringAfterLast('.').lowercase() in setOf("musicxml", "xml", "mxl")
 
         /** Zip com várias partituras, e não um .mxl, que é uma só compactada. */
-        fun isPack(data: ByteArray) = data.size > 2 && data[0] == 'P'.code.toByte() && data[1] == 'K'.code.toByte() && MusicXml.entries(data).let { "META-INF/container.xml" !in it && it.keys.any(::isScore) }
+        private fun pack(data: ByteArray): Map<String, ByteArray>? = if (data.size > 2 && data[0] == 'P'.code.toByte() && data[1] == 'K'.code.toByte()) MusicXml.entries(data).takeIf { "META-INF/container.xml" !in it && it.keys.any(::isScore) } else null
 
         fun xml(s: Score): ByteArray { var n = maxId(s); return MusicXml.write(s) { ++n }.toByteArray() }
 
@@ -92,9 +94,9 @@ class Library(private val root: File) {
             var n = 0L; val ids = { ++n }
             fun xml(d: ByteArray, title: String, folder: String = "") = MusicXml.read(d, ids).let { r -> Found(if (r.score.title.isBlank()) r.score.copy(title = title) else r.score, folder, r.warnings) }
             val head = data.copyOf(minOf(64, data.size)).decodeToString().trimStart('\uFEFF', ' ', '\n', '\r', '\t')
-            if (isPack(data)) {
+            pack(data)?.let { pack ->
                 val out = mutableListOf<String>()
-                return MusicXml.entries(data).filter { (k, _) -> isScore(k) }.mapNotNull { (path, d) -> n = 0
+                return pack.filter { (k, _) -> isScore(k) }.mapNotNull { (path, d) -> n = 0
                     val name = path.substringAfterLast('/').substringBeforeLast('.')
                     try { xml(d, name, path.substringBeforeLast('/', "").substringAfterLast('/')) } catch (e: IOException) { out += "$name: ${e.message}"; null } catch (e: RuntimeException) { out += "$name: arquivo ilegível"; null }
                 } to out
