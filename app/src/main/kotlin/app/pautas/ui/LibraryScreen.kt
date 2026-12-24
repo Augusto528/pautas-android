@@ -93,9 +93,17 @@ fun LibraryScreen(library: Library, onTrain: () -> Unit, onOpen: (String) -> Uni
 
     val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> if (uri != null) scope.launch {
         try {
-            val (id, warnings) = withContext(Dispatchers.IO) { import(context, uri).let { (s, w) -> library.create(s, folder.orEmpty()) to w } }
-            if (warnings.isEmpty()) onOpen(id) else notice = "Partitura importada, com ressalvas:\n\n" + warnings.take(12).joinToString("\n") { "• $it" } to id
+            val a = withContext(Dispatchers.IO) { import(context, uri, library, folder.orEmpty()) }
+            if (a.notice == null) onOpen(a.open!!) else { notice = a.notice to a.open; if (a.open == null) work {} }
         } catch (e: Exception) { if (e is kotlinx.coroutines.CancellationException) throw e; notice = "Não foi possível importar: ${e.message}" to null }
+    } }
+
+    var packing by remember { mutableStateOf(false) }
+    /** Junta a biblioteca num arquivo e abre a lista de apps que podem recebê-lo. */
+    fun carry() { packing = true; scope.launch {
+        try { withContext(Dispatchers.IO) { EditorModel.awaitSaves(); prepare(context, "pautas-biblioteca.zip", library::pack) }.let { send(context, it, "application/zip") } }
+        catch (e: Exception) { if (e is kotlinx.coroutines.CancellationException) throw e; notice = "Não foi possível juntar as partituras: ${e.message}" to null }
+        packing = false
     } }
 
     val folders = list.orEmpty().map { it.folder }.filter { it.isNotEmpty() }.distinct().sorted()
@@ -113,6 +121,7 @@ fun LibraryScreen(library: Library, onTrain: () -> Unit, onOpen: (String) -> Uni
                         for (f in folders) RailItem(f, Icons.Folder, on = folder == f, count = list.orEmpty().count { it.folder == f }) { folder = f }
                     }
                 }
+                if (!list.isNullOrEmpty()) RailItem(if (packing) "Juntando..." else "Levar tudo para outro aparelho", Icons.Share) { if (!packing) carry() }
                 RailItem("Treinar com minha letra", Icons.Pen, onClick = onTrain)
                 RailItem("Versão ${BuildConfig.VERSION_NAME}", Icons.Refresh, Modifier.padding(bottom = 16.dp)) { if (update == null) look(true) }
             }

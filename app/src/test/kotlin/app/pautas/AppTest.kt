@@ -193,6 +193,53 @@ class AppTest {
         rule.onNodeWithContentDescription("Inserir notas").performClick(); shot("f-inserir")
     }
 
+    /** Correção do que foi lido errado, transposição, saltos, reprodução, envio e chegada de arquivos. */
+    @Test fun `corrigir, transpor, tocar, compartilhar e receber`() {
+        val ids = Ids(); val id = library.create(Edits(ids).newScore("Ensaio", "", listOf("piano"), bars = 8))
+        rule.activityRule.scenario.recreate()
+        until(20000) { rule.onAllNodesWithText("Ensaio").fetchSemanticsNodes().isNotEmpty() }; rule.onNodeWithText("Ensaio").performClick()
+        until(20000) { find(rule.activity.window.decorView)?.width?.let { it > 0 } == true }; repeat(5) { until(5000) { true }; Thread.sleep(100) }
+        fun now() = library.load(id)
+        fun voice() = now().bar(0, 0, 0).voices[0]
+        val view = find(rule.activity.window.decorView)!!; val l = Engraver(now()).layout(); val y = l.systems[0].staves[0].y; val x = l.systems[0].measures[0].contentX + 1.5f
+        pen(view, (0..72).map { i -> x + .65f * (.4f + .6f * (i % 7) / 6) * cos(i * PI / 12).toFloat() to y + 3 + .45f * (.4f + .6f * (i % 5) / 4) * sin(i * PI / 12).toFloat() })
+        pen(view, (0..10).map { x + .6f to y + 2.9f - it * .33f })
+        until(20000) { voice().map { it.dur } == listOf(Duration(Base.QUARTER)) }; shot("h-reconheci-errado")
+        rule.onNodeWithText("Reconheci errado").performClick(); rule.onNodeWithText("Corrigir").assertIsNotEnabled()
+        rule.onNodeWithText("Mínima").performScrollTo().performClick(); rule.onNodeWithText("Um ponto").performScrollTo().performClick(); shot("i-corrigir")
+        rule.onNodeWithText("Corrigir").performClick()
+        until(20000) { voice().map { it.dur to it.notes.single().pitch.midi } == listOf(Duration(Base.HALF, 1) to 67) }
+        val store = HandStore(File(rule.activity.filesDir, "letra")); until(20000) { store.samples().size == 1 }; assertEquals("minima-cima", store.samples()[0].exercicio)
+        rule.onNodeWithContentDescription("Desfazer").performClick(); until(20000) { voice().isEmpty() }; rule.onNodeWithText("Reconheci errado").assertDoesNotExist()
+        rule.onNodeWithContentDescription("Refazer").performClick(); until(20000) { voice().size == 1 }
+
+        rule.onNodeWithContentDescription("Mais opções").performClick(); rule.onNodeWithText("Transpor a partitura").performClick()
+        repeat(2) { rule.onNodeWithContentDescription("Subir um semitom").performClick() }; rule.onNodeWithText("2ª maior acima (2 semitons)").assertExists(); shot("j-transpor"); rule.onNodeWithText("Transpor").performClick()
+        until(20000) { voice()[0].notes[0].pitch.midi == 69 && now().keys[0] == 2 }
+
+        rule.onNodeWithContentDescription("Selecionar").performClick(); rule.waitForIdle(); until(5000) { true }
+        Engraver(now()).layout().events.getValue(voice()[0].id).let { e -> (view.width / 124f).let { k -> val at = (e.x + 2.6f) * k to (e.heads[0].y + 2) * k; SystemClock.sleep(400); stylus(view, listOf(at, at)) } }
+        until(20000) { rule.onAllNodesWithText("Compasso 1").fetchSemanticsNodes().isNotEmpty() }; rule.onNodeWithContentDescription("Tocar o trecho selecionado").assertExists()
+        rule.onNodeWithText("Compasso 1").performClick(); rule.onNodeWithText("Fine no fim").performScrollTo().performClick()
+        rule.onNodeWithText("Nenhum").performScrollTo().performClick(); rule.onNodeWithText("D.S. al Fine, volta ao segno").performClick(); rule.onNodeWithText("Falta marcar o segno", substring = true).assertExists(); shot("k-saltos")
+        until(20000) { now().measures[0].let { it.fine && it.jump == Jump.DS_FINE } }; rule.onNodeWithText("Fechar").performClick()
+        rule.onNodeWithContentDescription("Opções de reprodução").performClick(); rule.onNodeWithText("Contar um compasso antes").performClick(); shot("l-reproducao"); rule.onNodeWithText("100% do andamento").performClick()
+
+        rule.onNodeWithContentDescription("Compartilhar").performClick(); shot("m-compartilhar"); rule.onAllNodesWithText("Compartilhar")[1].performClick()
+        var sent: android.content.Intent? = null; until(30000) { sent = shadowOf(rule.activity).nextStartedActivity ?: sent; sent != null }
+        val i = androidx.core.content.IntentCompat.getParcelableExtra(sent!!, android.content.Intent.EXTRA_INTENT, android.content.Intent::class.java)!!
+        val uri = androidx.core.content.IntentCompat.getParcelableExtra(i, android.content.Intent.EXTRA_STREAM, android.net.Uri::class.java)!!
+        assertEquals("application/vnd.recordare.musicxml+xml", i.type); assertEquals("Ensaio.musicxml", uri.lastPathSegment)
+        // o mesmo arquivo, vindo de outro aparelho, abre como partitura nova
+        rule.runOnUiThread { rule.activity.onNewIntent(android.content.Intent(android.content.Intent.ACTION_VIEW, uri)) }
+        until(30000) { library.list().size == 2 }; val got = library.list().first { it.id != id }.let { library.load(it.id) }
+        assertEquals(69, got.bar(0, 0, 0).voices[0][0].notes[0].pitch.midi); assertEquals(Jump.DS_FINE, got.measures[0].jump); assertTrue(got.measures[0].fine)
+        val zip = File(rule.activity.cacheDir, "tudo.zip").also { f -> f.outputStream().use(library::pack) }
+        rule.runOnUiThread { rule.activity.onNewIntent(android.content.Intent(android.content.Intent.ACTION_SEND).putExtra(android.content.Intent.EXTRA_STREAM, android.net.Uri.fromFile(zip))) }
+        until(30000) { rule.onAllNodesWithText("2 partituras importadas.").fetchSemanticsNodes().isNotEmpty() }; assertEquals(4, library.list().size)
+        rule.onNodeWithText("Entendi").performClick(); rule.onNodeWithText("Levar tudo para outro aparelho").assertExists(); shot("n-biblioteca")
+    }
+
     private fun pad(v: View): TrainingPad? = v as? TrainingPad ?: (v as? ViewGroup)?.let { g -> (0 until g.childCount).firstNotNullOfOrNull { pad(g.getChildAt(it)) } }
 
     @Test fun `treinar com a propria letra`() {

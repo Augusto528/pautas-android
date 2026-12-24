@@ -59,6 +59,29 @@ class Library(private val root: File) {
 
     fun loadVersion(v: Version): Score = decode(v.file.readText())
 
+    /** Todas as partituras em MusicXML, uma por arquivo, nas pastas em que estão: o formato que o Pautas de outro aparelho lê. */
+    fun pack(out: java.io.OutputStream) = java.util.zip.ZipOutputStream(out).use { z ->
+        val names = HashSet<String>()
+        fun safe(t: String, other: String) = t.replace(Regex("[\\\\/:*?\"<>|\\p{Cntrl}]"), "_").trim(' ', '.').take(80).ifEmpty { other }
+        for (i in list()) { val s = load(i.id); var n = maxId(s)
+            val path = (if (i.folder.isEmpty()) "" else safe(i.folder, "Pasta") + "/") + safe(s.title, "Partitura")
+            val name = generateSequence(1) { it + 1 }.map { if (it == 1) path else "$path ($it)" }.first { names.add(it.lowercase()) }
+            z.putNextEntry(java.util.zip.ZipEntry("$name.musicxml")); z.write(MusicXml.write(s) { ++n }.toByteArray()); z.closeEntry() }
+    }
+
+    /** Acrescenta as partituras de um arquivo de [pack], sem tocar nas que já existem. Devolve quantas entraram e o que ficou de fora. */
+    fun unpack(data: ByteArray): Pair<Int, List<String>> {
+        var n = 0; val warnings = mutableListOf<String>()
+        MusicXml.entries(data).filter { (k, _) -> isScore(k) }.forEach { (name, d) ->
+            val title = name.substringAfterLast('/').substringBeforeLast('.')
+            try { var id = 0L; val r = MusicXml.read(d) { ++id }
+                create(if (r.score.title.isBlank()) r.score.copy(title = title) else r.score, name.substringBeforeLast('/', "").substringAfterLast('/')); n++
+                warnings += r.warnings.map { "$title: $it" }
+            } catch (e: IOException) { warnings += "$title: ${e.message}" } catch (e: RuntimeException) { warnings += "$title: arquivo ilegível" }
+        }
+        return n to warnings
+    }
+
     private fun write(f: File, text: String, backup: Boolean = false) {
         val tmp = File(f.path + ".tmp")
         FileOutputStream(tmp).use { o -> o.write(text.toByteArray()); o.fd.sync() }
@@ -68,6 +91,11 @@ class Library(private val root: File) {
 
     companion object {
         private val json = Json { ignoreUnknownKeys = true }
+        private fun isScore(path: String) = !path.startsWith("__MACOSX") && !path.substringAfterLast('/').startsWith(".") && path.substringAfterLast('.').lowercase() in setOf("musicxml", "xml", "mxl")
+
+        /** Zip com várias partituras, e não um .mxl, que é uma só compactada. */
+        fun isPack(data: ByteArray) = data.size > 2 && data[0] == 'P'.code.toByte() && data[1] == 'K'.code.toByte() && MusicXml.entries(data).let { "META-INF/container.xml" !in it && it.keys.any(::isScore) }
+
         fun encode(s: Score): String = json.encodeToString(s)
 
         /** Valida o que as outras camadas supõem, para um arquivo alheio não derrubar o app. */

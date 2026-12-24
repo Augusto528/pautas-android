@@ -35,16 +35,22 @@ class Player(private val context: Context, private val onEnd: () -> Unit) {
     var metronome = false
         set(v) { field = v; session?.mixer?.metronome = v }
 
+    var chords = true
+        set(v) { field = v; session?.mixer?.chords = v }
+    var loop = false
+        set(v) { field = v; session?.mixer?.loop = v }
+
     val playing get() = session?.run == true
     val performance get() = session?.mixer?.perf
 
     /** Posição que está soando agora, em segundos do andamento escrito. */
     val position get() = session?.heard ?: 0.0
 
-    fun play(score: Score, from: (Performance) -> Double) {
+    /** [range]: começo e, para tocar só um trecho, fim, em segundos. [count]: um compasso de contagem antes. */
+    fun play(score: Score, count: Boolean = false, range: (Performance) -> Pair<Double, Double?>) {
         pause()
         if (am.requestAudioFocus(focus) != AudioManager.AUDIOFOCUS_REQUEST_GRANTED) { onEnd(); return }
-        thread = Thread({ run(score, from) }, "pautas-audio").apply { start() }
+        thread = Thread({ run(score, count, range) }, "pautas-audio").apply { start() }
     }
 
     fun balance(score: Score) { session?.let { s -> synchronized(s) { s.mixer.balance(score) } } }
@@ -62,13 +68,13 @@ class Player(private val context: Context, private val onEnd: () -> Unit) {
 
     @Volatile private var stopping = false
 
-    private fun run(score: Score, from: (Performance) -> Double) {
+    private fun run(score: Score, count: Boolean, range: (Performance) -> Pair<Double, Double?>) {
         Process.setThreadPriority(Process.THREAD_PRIORITY_AUDIO)
         val synth = SoundFont(loadFont(context), RATE)
         try {
-            val m = Mixer(score, Performance.of(score), synth).also { it.speed = speed; it.metronome = metronome }
-            m.seek(from(m.perf))
-            val s = Session(m, synth).also { it.heard = m.position; it.run = !stopping; session = it }
+            val m = Mixer(score, Performance.of(score), synth).also { it.speed = speed; it.metronome = metronome; it.chords = chords; it.loop = loop }
+            range(m.perf).let { (a, b) -> m.start(a, b, count) }
+            val s = Session(m, synth).also { it.heard = m.origin; it.run = !stopping; session = it }
             val fmt = AudioFormat.Builder().setSampleRate(RATE).setEncoding(AudioFormat.ENCODING_PCM_FLOAT).setChannelMask(AudioFormat.CHANNEL_OUT_STEREO).build()
             val size = maxOf(AudioTrack.getMinBufferSize(RATE, AudioFormat.CHANNEL_OUT_STEREO, AudioFormat.ENCODING_PCM_FLOAT), BLOCK * 8 * 6)
             val track = AudioTrack.Builder().setAudioAttributes(attrs).setAudioFormat(fmt).setBufferSizeInBytes(size).build()
@@ -81,7 +87,7 @@ class Player(private val context: Context, private val onEnd: () -> Unit) {
                     if (track.write(buf, 0, buf.size, AudioTrack.WRITE_BLOCKING) < 0) break
                     written += BLOCK
                     val queued = written - (track.playbackHeadPosition.toLong() and 0xFFFFFFFFL)
-                    s.heard = (m.position - queued * m.speed / RATE).coerceIn(0.0, m.duration)
+                    s.heard = (m.position - queued * m.speed / RATE).coerceIn(m.origin, maxOf(m.origin, m.duration))
                     if (m.done) tail -= BLOCK
                 }
                 if (s.run) { s.run = false; onEnd() }

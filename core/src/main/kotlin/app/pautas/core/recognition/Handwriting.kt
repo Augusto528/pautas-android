@@ -32,10 +32,44 @@ object Samples {
 
     fun encode(l: List<Sample>): String = json.encodeToString(Pack("pautas-amostras", 1, l))
     fun decode(text: String): List<Sample> = json.decodeFromString<Pack>(text).also { require(it.formato == "pautas-amostras" && it.versao == 1) { "Não é um arquivo de amostras do Pautas" } }.amostras
-        .filter { s -> s.tracos.isNotEmpty() && s.tracos.all { it.size >= 2 && it.size % 2 == 0 } }
+        .filter { s -> s.tracos.isNotEmpty() && s.tracos.size < 100 && s.tracos.all { t -> t.size in 2..20_000 && t.size % 2 == 0 && t.all { abs(it) < 500 } } && s.esperado.all { e -> e.figura in 1..64 && e.figura.countOneBits() == 1 && e.pontos in 0..2 && e.posicoes.all { it in -30..38 } } }
 
-    fun of(e: Exercise, ink: List<Stroke>, date: String) =
-        Sample(e.id, e.symbol, e.expected, ink.map { s -> s.xs.indices.flatMap { listOf(s.xs[it], s.ys[it]) }.map { (it * 1000).roundToInt() / 1000f } }, date)
+    fun of(e: Exercise, ink: List<Stroke>, date: String) = Sample(e.id, e.symbol, e.expected, pack(ink), date)
+    private fun pack(ink: List<Stroke>, dx: Float = 0f, dy: Float = 0f) = ink.map { s -> s.xs.indices.flatMap { listOf(s.xs[it] - dx, s.ys[it] - dy) }.map { (it * 1000).roundToInt() / 1000f } }
+
+    /** O que uma correção ensina: a figura e, à parte, os pontos dela. [top]: y da linha de cima da pauta; [hand]: tamanho da letra. */
+    fun of(what: Reading, dots: Int, text: String?, ink: List<Stroke>, top: Float, hand: Float, date: String): List<Sample> {
+        val left = ink.minOf { it.x0 }
+        val small = if (dots == 0) emptyList() else ink.filter { max(it.w, it.h) < .8f * hand }.sortedByDescending { it.x0 }.take(dots).takeIf { it.size == dots && ink.size > dots }.orEmpty()
+        val body = ink - small.toSet(); val split = small.size == dots
+        val shape = if (what.section != "Notas") null else if (what.base == Base.WHOLE) NoteShape(0f, (body.minOf { it.y0 } + body.maxOf { it.y1 }) / 2, true) else HeadFinder.find(body.map { it.scale(1 / hand) }, what.base!!.flags > 0).let { NoteShape(it.headX * hand, it.headY * hand, it.up) }
+        val id = if (shape != null && what.id in setOf("minima", "seminima", "colcheia", "semicolcheia")) what.id + if (shape.up) "-cima" else "-baixo" else what.id
+        val expected = what.base?.let { listOf(Expected(1 shl it.ordinal, if (split) 0 else dots, listOfNotNull(shape?.let { s -> ((s.headY - top) * 2).roundToInt() }))) }.orEmpty()
+        // com os pontos no meio da tinta, só o conjunto tem nome certo, não a figura
+        return listOf(Sample(id, text ?: what.kind.takeIf { split }, expected, pack(if (split) body else ink, left, top), date)) + small.map { Sample("ponto", "Dot", tracos = pack(listOf(it), left, top), data = date) }
+    }
+}
+
+/** O que um desenho pode ser, para quem corrige uma leitura. [kind] como em [Fix]; [cp]: glifo que o representa. */
+class Reading(val id: String, val section: String, val label: String, val kind: String, val cp: Int = 0, val base: Base? = null) {
+    companion object {
+        private fun sign(id: String, label: String, kind: String, cp: Int = 0) = Reading(id, "Sinais", label, kind, cp)
+        val all = listOf("semibreve" to "Whole", "minima" to "Half", "seminima" to "Quarter", "colcheia" to "Eighth", "semicolcheia" to "Sixteenth", "fusa" to "Thirty-Two", "semifusa" to "Sixty-Four").withIndex().flatMap { (i, k) ->
+            val label = listOf("Semibreve", "Mínima", "Semínima", "Colcheia", "Semicolcheia", "Fusa", "Semifusa")[i]
+            listOf(Reading(k.first, "Notas", label, "${k.second}-Note", if (i == 0) 0xE1D2 else 0xE1D1 + 2 * i, Base.entries[i]),
+                Reading("pausa-${k.first}", "Pausas", "Pausa de ${label.lowercase()}", if (i < 2) "Whole-Half-Rest" else "${k.second}-Rest", 0xE4E3 + i, Base.entries[i])) } + listOf(
+            sign("cabeca", "Cabeça a mais no acorde", "Notehead", 0xE0A4), sign("ponto", "Ponto", "Dot", 0xE1E7), sign("barra-ligacao", "Barra que une as figuras", Found.BEAM),
+            sign("sustenido", "Sustenido", "Sharp", 0xE262), sign("bemol", "Bemol", "Flat", 0xE260), sign("bequadro", "Bequadro", "Natural", 0xE261), sign("dobrado-sustenido", "Dobrado sustenido", "Double-Sharp", 0xE263),
+            sign("barra", "Barra de compasso", "Barline"), sign("clave-sol", "Clave de sol", "G-Clef", 0xE050), sign("clave-fa", "Clave de fá", "F-Clef", 0xE062), sign("clave-do", "Clave de dó", "C-Clef", 0xE05C),
+            sign("compasso-c", "Quaternário (C)", "Common-Time", 0xE08A), sign("compasso-c-cortado", "C cortado", "Cut-Time", 0xE08B)) +
+            listOf(4 to 4, 3 to 4, 2 to 4, 6 to 8, 2 to 2, 3 to 8, 9 to 8, 12 to 8).map { (n, u) -> sign("compasso-$n-$u", "Compasso $n/$u", "$n-$u-Time") } + listOf(
+            sign("acento", "Acento", "Accent", 0xE4A0), sign("marcato", "Marcato", "Marcato", 0xE4AC), sign("fermata", "Fermata", "Fermata", 0xE4C0), sign("tres", "Três de tercina", "Digit-3", 0xE883),
+            sign("ligadura", "Ligadura", Found.ARC), sign("crescendo", "Crescendo", Found.CRESC, 0xE53E), sign("diminuendo", "Diminuendo", Found.DIM, 0xE53F)) +
+            listOf("p" to 0xE520, "f" to 0xE522, "m" to 0xE521, "s" to 0xE524, "z" to 0xE525).map { (l, cp) -> sign("letra-$l", "Letra $l", "Letter-${l.uppercase()}", cp) } +
+            sign("nada", "Nada, foi sem querer", "Junk") + Reading("cifra", "Cifra", "Cifra", "Cifra")
+
+        fun of(kind: String) = all.firstOrNull { it.kind == kind }
+    }
 }
 
 /** Desenho a copiar algumas vezes. [marks]: modelo dos sinais que não são nota nem pausa. */
@@ -125,7 +159,7 @@ class Trainer(private val samples: List<Sample>, private val rate: Float = .003f
             parts(s).flatMap { (ink, y) -> List(COPIES) { c -> Row(fold[i], base.features(if (c == 0) ink else vary(ink, rnd)), y) } }
         }.let { good ->
             // nos agrupamentos errados a rede deve responder como antes; sem isso ela passaria a aceitar qualquer mistura de traços
-            val whole = samples.indices.filter { samples[it].simbolo != null }.groupBy { fold[it] }.mapValues { (_, l) -> l.map { i -> samples[i].simbolo!! to samples[i].strokes.map { it.scale(1 / hand) } } }
+            val whole = samples.indices.filter { samples[it].simbolo in SymbolNet.CLASSES }.groupBy { fold[it] }.mapValues { (_, l) -> l.map { i -> samples[i].simbolo!! to samples[i].strokes.map { it.scale(1 / hand) } } }
             good + whole.flatMap { (k, l) -> List((good.count { it.fold == k } * JUNK).toInt()) { val ink = vary(junk(l, rnd), rnd); Row(k, base.features(ink), -1, base.classify(ink)) } }
         }
         var before = 0; var after = 0; var total = 0
@@ -227,6 +261,8 @@ class HandStore(private val dir: File) {
 
     @Synchronized fun samples(): List<Sample> = if (file.exists()) Samples.decode(file.readText()) else emptyList()
     @Synchronized fun add(l: List<Sample>) = save(samples() + l)
+    /** Junta amostras vindas de um arquivo, sem repetir as que já estão aqui; devolve quantas entraram. */
+    @Synchronized fun merge(l: List<Sample>): Int { val old = samples(); val all = (old + l).distinct(); save(all); return all.size - old.distinct().size }
     @Synchronized fun remove(exercise: String) = save(samples().filter { it.exercicio != exercise })
     @Synchronized fun clear() { file.delete(); fit.delete() }
 

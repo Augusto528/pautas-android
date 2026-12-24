@@ -109,7 +109,7 @@ class DeviceTest {
         sh("input tap ${play.x.toInt()} ${play.y.toInt()}")
         rule.onNodeWithContentDescription("Tocar").assertExists()
         assertTrue("a pausa não parou a música", SystemClock.uptimeMillis() - t < 15000)
-        for ((i, s) in listOf("Instrumentos e volumes", "Título, compositor e página", "Exportar", "Versões").withIndex()) {
+        for ((i, s) in listOf("Instrumentos e volumes", "Título, compositor e página", "Compartilhar ou exportar", "Versões").withIndex()) {
             menu(s); shot("${6 + i}-dialogo"); rule.onNodeWithText(if (i == 1) "Cancelar" else "Fechar").performClick()
         }
         // toque de verdade na clave abre a tela dela
@@ -169,7 +169,7 @@ class DeviceTest {
 
     @Test fun audioAoVivoAcompanhaORelogio() {
         val p = Player(rule.activity) {}
-        p.play(sample()) { 0.0 }
+        p.play(sample()) { 0.0 to null }
         val limit = SystemClock.uptimeMillis() + 15000
         while (p.position < .5 && SystemClock.uptimeMillis() < limit) SystemClock.sleep(10)
         val a = p.position; val t = SystemClock.elapsedRealtime()
@@ -178,6 +178,12 @@ class DeviceTest {
         p.pause()
         Log.i("PautasTest", "áudio: $heard s ouvidos em $real s")
         assertEquals(real, heard, .3)
+        // só um trecho, com contagem: espera na posição de partida e para sozinho no fim
+        val end = AtomicInteger(); val q = Player(rule.activity) { end.incrementAndGet() }; val t0 = SystemClock.elapsedRealtime()
+        q.play(sample(), true) { 1.0 to 2.0 }; SystemClock.sleep(1500); assertEquals(1.0, q.position, .01)
+        while (end.get() == 0 && SystemClock.elapsedRealtime() - t0 < 20000) SystemClock.sleep(50)
+        Log.i("PautasTest", "trecho de 1 s com contagem: parou em ${q.position} depois de ${SystemClock.elapsedRealtime() - t0} ms")
+        assertEquals(1, end.get()); assertTrue("passou do trecho: ${q.position}", q.position < 2.05); q.pause()
     }
 
     @Test fun exportaTudo() {

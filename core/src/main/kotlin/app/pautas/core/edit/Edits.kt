@@ -191,6 +191,8 @@ class Edits(private val newId: () -> Long) {
                 else -> throw EditException("A barra simples separa os compassos. Para tirar um compasso, use o botão Compasso")
             } }
             is Mark.Repeat -> editMeasure(s, k.measure) { it.copy(repeatStart = false) }
+            is Mark.Sign -> editMeasure(s, k.measure) { if (k.coda) it.copy(coda = false) else it.copy(segno = false) }
+            is Mark.Jump -> editMeasure(s, k.measure) { it.copy(toCoda = false, fine = false, jump = null) }
             is Mark.Whole, is Mark.Flag -> s
         }
     }
@@ -239,6 +241,22 @@ class Edits(private val newId: () -> Long) {
     fun transpose(score: Score, ids: Set<Long>, semitones: Int): Score = mapEvents(score, ids) { e, part, m ->
         fun move(p: Pitch) = if (semitones % 12 == 0) p.copy(octave = p.octave + semitones / 12) else Pitch.ofMidi((p.midi + semitones).coerceIn(12, 120), score.writtenKey(part, m))
         if (part.inst.drums) e else e.copy(notes = e.notes.map { it.copy(pitch = move(it.pitch)) }, graces = e.graces.map(::move))
+    }
+
+    /** Muda a música inteira de tom: notas, armaduras e cifras. A grafia segue a distância entre as armaduras. */
+    fun transposeAll(score: Score, semitones: Int): Score {
+        if (semitones == 0) return score
+        val r = (7 * semitones).mod(12)
+        // entre tons enarmônicos, o de menos acidentes; as mudanças de armadura no meio seguem a mesma conta
+        fun key(k: Int) = listOf(k + r, k + r - 12, k + r - 24).minBy { kotlin.math.abs(it) }
+        val out = score.copy(measures = score.measures.mapIndexed { m, x -> if (m == 0 || x.key != null) x.copy(key = key(score.keys[m])) else x })
+        return out.copy(parts = score.parts.map { p -> p.copy(staves = p.staves.map { st -> st.copy(bars = st.bars.mapIndexed { m, b ->
+            fun mover(a: Int, z: Int): (Pitch) -> Pitch = { q -> val f = z - a; val n = Pitch.ofDiatonic(q.diatonic + 4 * f + 7 * ((semitones - 7 * f) / 12)); val alter = q.midi + semitones - n.midi
+                if (alter in -2..2) n.copy(alter = alter) else Pitch.ofMidi(q.midi + semitones, z) }
+            val move = if (p.inst.drums) mover(score.keys[m], out.keys[m]) else mover(score.writtenKey(p, m), out.writtenKey(p, m))
+            fun note(q: Pitch) = if (p.inst.drums) q else move(q).also { if (it.midi !in 12..120) throw EditException("No compasso ${m + 1} há notas que sairiam do alcance. Escolha um intervalo menor") }
+            b.copy(voices = b.voices.map { v -> v.map { e -> e.copy(notes = e.notes.map { it.copy(pitch = note(it.pitch)) }, graces = e.graces.map(::note)) } }, chords = b.chords.map { it.copy(text = Chords.map(it.text, move)) })
+        }) }) })
     }
 
     /** Aplica o acidente às notas de [ids] ([diatonic] restringe a uma nota do acorde). */

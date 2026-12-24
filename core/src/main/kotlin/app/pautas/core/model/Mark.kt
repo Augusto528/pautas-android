@@ -29,4 +29,8 @@ sealed interface Mark {
     /** Barra no fim do compasso, com a repetição que houver. */
     data class Bar(val measure: Int) : Mark
     data class Repeat(val measure: Int) : Mark
+    /** Segno ou coda no começo do compasso. */
+    data class Sign(val measure: Int, val coda: Boolean) : Mark
+    /** Fine, "para a coda" e salto no fim do compasso. */
+    data class Jump(val measure: Int) : Mark
 }

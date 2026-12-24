@@ -78,6 +78,9 @@ object MusicXml {
                     info.bpm?.let { sb.append("""<sound tempo="$it"/>""") }
                     l("</direction>")
                 }
+                fun sign(type: String, sound: String) = l("""<direction placement="above"><direction-type>$type</direction-type><sound $sound/></direction>""")
+                if (pi == 0 && info.segno) sign("<segno/>", "segno=\"segno\"")
+                if (pi == 0 && info.coda) sign("<coda/>", "coda=\"coda\"")
                 val cap = score.capacity(m)
                 var back = 0
                 part.staves.forEachIndexed { si, st ->
@@ -146,6 +149,11 @@ object MusicXml {
                         back = v.sumOf { it.ticks }
                     }
                 }
+                if (pi == 0) {
+                    if (info.fine) sign("<words>Fine</words>", "fine=\"yes\"")
+                    if (info.toCoda) sign("<words>To Coda</words>", "tocoda=\"coda\"")
+                    info.jump?.let { sign("<words>${it.label}</words>", if (it.segno) "dalsegno=\"segno\"" else "dacapo=\"yes\"") }
+                }
                 val closeVolta = info.volta != null && info.volta != score.measures.getOrNull(m + 1)?.volta
                 if (info.repeatEnd || info.barline != Barline.NORMAL || closeVolta) {
                     sb.append("""<barline location="right">""")
@@ -180,7 +188,8 @@ object MusicXml {
         return Reader(doc.documentElement, ids).read()
     }
 
-    private fun unzip(data: ByteArray): ByteArray {
+    /** Conteúdo de um zip, com limite de tamanho. */
+    fun entries(data: ByteArray): Map<String, ByteArray> {
         val files = LinkedHashMap<String, ByteArray>()
         ZipInputStream(data.inputStream()).use { z ->
             var total = 0L
@@ -190,12 +199,17 @@ object MusicXml {
                 val out = java.io.ByteArrayOutputStream(); val buf = ByteArray(8192)
                 while (true) {
                     val n = z.read(buf); if (n < 0) break
-                    total += n; if (total > 200_000_000) throw IOException("Arquivo .mxl grande demais")
+                    total += n; if (total > 200_000_000) throw IOException("Arquivo compactado grande demais")
                     out.write(buf, 0, n)
                 }
                 files[e.name] = out.toByteArray()
             }
         }
+        return files
+    }
+
+    private fun unzip(data: ByteArray): ByteArray {
+        val files = entries(data)
         val root = files["META-INF/container.xml"]?.decodeToString()?.let { Regex("full-path=\"([^\"]+)\"").find(it)?.groupValues?.get(1) }
         return files[root] ?: files.entries.firstOrNull { !it.key.startsWith("META-INF") && (it.key.endsWith(".xml") || it.key.endsWith(".musicxml")) }?.value
             ?: throw IOException("O arquivo .mxl não contém partitura")
@@ -224,6 +238,8 @@ object MusicXml {
             if (measures[0].time == null) measures[0] = measures[0].copy(time = TimeSig(4, 4))
             val title = root.str("work", "work-title") ?: root.str("movement-title") ?: ""
             val composer = root.kid("identification")?.kids("creator")?.let { c -> (c.firstOrNull { it.getAttribute("type") == "composer" } ?: c.firstOrNull())?.textContent?.trim() } ?: ""
+            // salto indicado só pelo som: o destino é o que a partitura tiver
+            if (measures.any { it.jump == Jump.DC || it.jump == Jump.DS } && measures.any { it.toCoda }) for (i in measures.indices) measures[i].let { x -> if (x.jump == Jump.DC) measures[i] = x.copy(jump = Jump.DC_CODA) else if (x.jump == Jump.DS) measures[i] = x.copy(jump = Jump.DS_CODA) }
             return Result(Score(title, composer, measures.toList(), out), warn.toList())
         }
 
@@ -289,14 +305,19 @@ object MusicXml {
                     "harmony" -> chord(c)?.let { t -> chords[((c.int("staff") ?: 1) - 1).coerceIn(0, nStaves - 1)][(cur + Math.round((c.str("offset")?.toDoubleOrNull() ?: 0.0) * TPQ / div).toInt()).coerceAtLeast(0)] = t } ?: run { if (c.str("kind") != "none") warn += "Cifra não reconhecida no compasso ${mi + 1}" }
                     "backup" -> cur = (cur - ticks(c, div)).coerceAtLeast(0)
                     "forward" -> { cur += ticks(c, div); maxAt = maxOf(maxAt, cur) }
-                    "sound" -> c.getAttribute("tempo").toDoubleOrNull()?.let { setTempo(mi, it) }
+                    "sound" -> { c.getAttribute("tempo").toDoubleOrNull()?.let { setTempo(mi, it) }; navigate(c, "", mi) }
                     "barline" -> barline(c, mi)
                     "direction" -> {
                         val st = ((c.int("staff") ?: 1) - 1).coerceIn(0, nStaves - 1)
                         c.kid("sound")?.getAttribute("tempo")?.toDoubleOrNull()?.let { setTempo(mi, it) }
+                        val said = c.kids("direction-type").flatMap { it.kids("words") }.joinToString(" ") { it.textContent.trim() }
+                        val moved = navigate(c.kid("sound"), said, mi)
+                        if (c.kid("sound") == null) for (dt in c.kids("direction-type")) { if (dt.kid("segno") != null) measures[mi] = measures[mi].copy(segno = true)
+                            // sem dizer o que é, o sinal no meio do compasso é a saída; no começo, a própria coda
+                            if (dt.kid("coda") != null) measures[mi] = if (cur > 0) measures[mi].copy(toCoda = true) else measures[mi].copy(coda = true) }
                         for (dt in c.kids("direction-type")) for (d in dt.kids()) when (d.tagName) {
                             "dynamics" -> d.kids().firstOrNull()?.let { x -> Dynamic.entries.firstOrNull { it.xml == x.tagName }?.let { dyn = it; dynStaff = st } ?: run { warn += "Dinâmica \"${x.tagName}\" ignorada" } }
-                            "words" -> if (cur == 0 && c.kid("sound")?.hasAttribute("tempo") == true) measures[mi] = measures[mi].copy(tempoText = d.textContent.trim().ifEmpty { null })
+                            "words" -> if (moved) {} else if (cur == 0 && c.kid("sound")?.hasAttribute("tempo") == true) measures[mi] = measures[mi].copy(tempoText = d.textContent.trim().ifEmpty { null })
                                 else words = d.textContent.trim().ifEmpty { null }
                             "metronome" -> d.str("per-minute")?.toDoubleOrNull()?.let { bpm ->
                                 val unit = Base.entries.firstOrNull { it.xml == d.str("beat-unit") } ?: Base.QUARTER
@@ -417,6 +438,20 @@ object MusicXml {
             val out = evs.takeWhile { t += it.ticks; t <= cap }
             if (out.size < evs.size) warn += "Compasso ${m + 1} tinha notas além da fórmula; o excesso foi cortado"
             return out
+        }
+
+        /** Sinais de percurso, pelo som indicado ou, sem ele, pelo que está escrito. Devolve se [said] era um deles. */
+        private fun navigate(sound: Element?, said: String, m: Int): Boolean {
+            val t = said.lowercase().replace(Regex("[\\s.]+"), " ").trim(); fun has(a: String) = sound?.hasAttribute(a) == true
+            val ds = has("dalsegno") || Regex("(d ?s|dal segno)( al (fine|coda).*)?").matches(t)
+            val dc = has("dacapo") || Regex("(d ?c|da capo)( al (fine|coda).*)?").matches(t)
+            val fine = has("fine") || t == "fine"; val out = has("tocoda") || Regex("(to|para a|al) coda").matches(t)
+            var x = measures[m]
+            if (has("segno")) x = x.copy(segno = true); if (has("coda")) x = x.copy(coda = true)
+            if (fine) x = x.copy(fine = true); if (out) x = x.copy(toCoda = true)
+            if (ds || dc) x = x.copy(jump = when { "fine" in t -> if (ds) Jump.DS_FINE else Jump.DC_FINE; "coda" in t -> if (ds) Jump.DS_CODA else Jump.DC_CODA; else -> if (ds) Jump.DS else Jump.DC })
+            measures[m] = x
+            return ds || dc || fine || out
         }
 
         private fun setTempo(m: Int, bpm: Double) { if (measures[m].bpm == null && bpm in 5.0..600.0) measures[m] = measures[m].copy(bpm = bpm) }
