@@ -42,18 +42,18 @@ class ScoreView(context: Context, private val model: EditorModel) : FrameLayout(
     private var doc: Doc? = null
     private val pictures = HashMap<Int, Picture>()
 
-    private val paper = Paint().apply { color = 0xFFFFFFFF.toInt(); setShadowLayer(.5f, 0f, .15f, 0x40000000) }
-    private val spotPaint = Paint().apply { color = 0x142A6F97 }
-    private val selPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0x262A6F97 }
+    private val paper = Paint().apply { color = 0xFFFFFFFF.toInt(); setShadowLayer(.5f, 0f, .15f, 0x38141A2E) }
+    private val spotPaint = Paint().apply { color = 0x122140C8 }
+    private val selPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0x262140C8 }
     private val lasso = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; color = ACCENT; strokeWidth = .12f }
     private val inkPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND; strokeJoin = Paint.Join.ROUND }
-    private val headPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0x99C4512D.toInt() }
+    private val headPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0x992140C8.toInt() }
     private val path = Path()
 
     private val wet = if (!wetInk) null else InProgressStrokesView(context).also { addView(it, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT)); it.addFinishedStrokesListener(this) }
     // sem tela associada (alguns contextos) não há predição; o traço funciona igual, só com mais atraso
     private val predictor = try { MotionEventPredictor.newInstance(this) } catch (_: UnsupportedOperationException) { null }
-    private val brush = Brush.createWithColorIntArgb(StockBrushes.pressurePen(), INK_BLUE, 2.6f * density, .1f)
+    private val brush = Brush.createWithColorIntArgb(StockBrushes.pressurePen(), INK, 2.6f * density, .1f)
 
     private val noteBrush = Brush.createWithColorIntArgb(StockBrushes.marker(), PagePainter.NOTE, 2.2f * density, .1f)
     /** Anotações já soltas, enquanto a nova gravação da página não chega. */
@@ -116,8 +116,8 @@ class ScoreView(context: Context, private val model: EditorModel) : FrameLayout(
                 for (id in model.selection) d.layout.events[id]?.takeIf { it.page == i }?.let { e -> c.drawRoundRect(e.x - .5f, e.top - .5f, e.x + 1.7f, e.bottom + .5f, .5f, .5f, selPaint) }
                 painter.draw(c, p.prims.filter { it.ref in model.selection }, ACCENT)
             }
-            if (erased.isNotEmpty()) painter.draw(c, p.prims.filter { it.mark in erased }, ACCENT)     // o que vai sair ao levantar a borracha
-            for (s in model.pending) if (s.page == i) drawInk(c, s.stroke, INK_BLUE)
+            if (erased.isNotEmpty()) painter.draw(c, p.prims.filter { it.mark in erased }, REJECT)     // o que vai sair ao levantar a borracha
+            for (s in model.pending) if (s.page == i) drawInk(c, s.stroke, INK)
             for (s in drying) if (s.page == i) drawInk(c, s.stroke, PagePainter.NOTE)
             for (s in model.rejected) if (s.page == i) drawInk(c, s.stroke, REJECT)
             overlay(c, i)
@@ -356,9 +356,9 @@ class ScoreView(context: Context, private val model: EditorModel) : FrameLayout(
         @VisibleForTesting var wetInk = true
 
         private const val GAP = 2f
-        private const val DESK = 0xFFECE8DF.toInt()
-        private const val ACCENT = 0xFFC4512D.toInt()
-        private const val INK_BLUE = 0xFF1F2A44.toInt()
-        private const val REJECT = 0xFFD0342C.toInt()
+        private const val DESK = 0xFFDEE4EC.toInt()
+        private const val ACCENT = 0xFF2140C8.toInt()
+        private const val INK = 0xFF10131F.toInt()
+        private const val REJECT = 0xFFD3302B.toInt()
     }
 }

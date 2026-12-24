@@ -87,7 +87,7 @@ class DeviceTest {
         }
         sh("mkdir -p $OUT"); sh("screencap -p $OUT/3-tinta.png")
         try { rule.waitUntil(15000) { voice().size >= 3 } } catch (e: Throwable) { sh("screencap -p $OUT/4-falhou.png"); throw e }
-        shot("4-reconhecido")
+        shot("4-reconhecido"); shot("9-editor")
         Log.i("PautasTest", "reconhecido: " + voice().map { e -> "${e.dur.base} " + e.notes.map { it.pitch.midi } })
         assertEquals(listOf(67, 69, 72), voice().map { it.notes.single().pitch.midi })
 
@@ -136,6 +136,12 @@ class DeviceTest {
         fun printing() = "printspooler" in String(sh("dumpsys activity activities")).lines().filter { "ResumedActivity" in it }.joinToString()
         for (i in 1..40) { if (printing()) break; SystemClock.sleep(500) }
         assertTrue("a tela de impressão não abriu", printing()); SystemClock.sleep(6000); sh("screencap -p $OUT/9-imprimir.png"); sh("input keyevent BACK")
+        // de volta à biblioteca, com a miniatura da música
+        for (i in 1..20) { if (!printing()) break; SystemClock.sleep(500) }
+        SystemClock.sleep(1000); rule.onNodeWithContentDescription("Voltar").performClick()
+        rule.waitUntil(10000) { rule.onAllNodesWithText("Continuar").fetchSemanticsNodes().isNotEmpty() }
+        rule.waitUntil(10000) { rule.onAllNodesWithContentDescription("Começo de Prelúdio").fetchSemanticsNodes().isNotEmpty() }
+        rule.waitForIdle(); SystemClock.sleep(1000); shot("9-biblioteca")
     }
 
     /** Quanto demora no aparelho um ajuste à letra com uma rodada completa de exercícios. */

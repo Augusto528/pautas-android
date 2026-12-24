@@ -3,7 +3,11 @@ package app.pautas.ui
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
@@ -31,17 +35,41 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.Font
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.material3.Shapes
+import androidx.compose.material3.Typography
 import app.pautas.R
 
+/**
+ * Lápis de regente, azul numa ponta e vermelho na outra, sobre papel branco. Azul: a marca, o que está ativo ou escolhido.
+ * Vermelho: só o que vai sair ou pede atenção.
+ */
 private val colors = lightColorScheme(
-    primary = Color(0xFF1F2A44), onPrimary = Color(0xFFF6F1E6), primaryContainer = Color(0xFFDDE2EE), onPrimaryContainer = Color(0xFF1F2A44),
-    secondary = Color(0xFFC4512D), onSecondary = Color.White, secondaryContainer = Color(0xFFF6DED4), onSecondaryContainer = Color(0xFF5A1F0C),
-    background = Color(0xFFECE8DF), onBackground = Color(0xFF1B1D22), surface = Color(0xFFF8F5EE), onSurface = Color(0xFF1B1D22),
-    surfaceVariant = Color(0xFFE6E1D5), onSurfaceVariant = Color(0xFF55534D), surfaceContainer = Color(0xFFF3EFE6), surfaceContainerHigh = Color(0xFFF8F5EE),
-    surfaceContainerHighest = Color(0xFFE6E1D5), surfaceContainerLow = Color(0xFFFBF9F4), outline = Color(0xFF8A867B), outlineVariant = Color(0xFFD3CDBF),
+    primary = Color(0xFF2140C8), onPrimary = Color.White, primaryContainer = Color(0xFFDCE3FF), onPrimaryContainer = Color(0xFF12267F),
+    secondary = Color(0xFF2140C8), onSecondary = Color.White, secondaryContainer = Color(0xFFDCE3FF), onSecondaryContainer = Color(0xFF12267F),
+    tertiary = Color(0xFFD3302B), onTertiary = Color.White, error = Color(0xFFC4261F), onError = Color.White,
+    background = Color(0xFFDEE4EC), onBackground = Color(0xFF141A2E), surface = Color.White, onSurface = Color(0xFF141A2E),
+    surfaceVariant = Color(0xFFE9EDF4), onSurfaceVariant = Color(0xFF525C73), surfaceContainerLowest = Color.White, surfaceContainerLow = Color.White, surfaceContainer = Color.White,
+    surfaceContainerHigh = Color.White, surfaceContainerHighest = Color(0xFFE3E8F1), outline = Color(0xFF79839A), outlineVariant = Color(0xFFCBD3E0),
 )
 
-@Composable fun PautasTheme(content: @Composable () -> Unit) = MaterialTheme(colorScheme = colors, content = content)
+/** Besley: a clarendon das capas de partitura impressa. Instrument Sans: todo o resto. */
+private val titles = FontFamily(Font(R.font.besley_semibold, FontWeight.SemiBold))
+private val sans = FontFamily(Font(R.font.instrument_regular, FontWeight.Normal), Font(R.font.instrument_medium, FontWeight.Medium), Font(R.font.instrument_semibold, FontWeight.SemiBold))
+private val type = Typography().run {
+    fun TextStyle.title() = copy(fontFamily = titles, fontWeight = FontWeight.SemiBold, letterSpacing = 0.sp)
+    fun TextStyle.ui() = copy(fontFamily = sans, letterSpacing = .2.sp)
+    copy(displaySmall = displaySmall.title(), headlineLarge = headlineLarge.title(), headlineMedium = headlineMedium.title(), headlineSmall = headlineSmall.title(), titleLarge = titleLarge.title(), titleMedium = titleMedium.title(),
+        titleSmall = titleSmall.ui().copy(fontWeight = FontWeight.SemiBold), bodyLarge = bodyLarge.ui(), bodyMedium = bodyMedium.ui(), bodySmall = bodySmall.ui().copy(fontSize = 13.sp, lineHeight = 18.sp),
+        labelLarge = labelLarge.ui().copy(fontWeight = FontWeight.SemiBold), labelMedium = labelMedium.ui(), labelSmall = labelSmall.ui())
+}
+private val shapes = Shapes(extraSmall = RoundedCornerShape(8.dp), small = RoundedCornerShape(8.dp), medium = RoundedCornerShape(10.dp), large = RoundedCornerShape(14.dp), extraLarge = RoundedCornerShape(20.dp))
+
+@Composable fun PautasTheme(content: @Composable () -> Unit) = MaterialTheme(colors, shapes = shapes, typography = type, content = content)
 
 /** Ícones (Material Symbols, Apache 2.0, e alguns próprios). */
 object Icons {
@@ -64,6 +92,10 @@ object Icons {
     val Select = icon("M3,3h4v2H5v2H3zM17,3h4v4h-2V5h-2zM3,17h2v2h2v2H3zM19,17h2v4h-4v-2h2zM10,3h4v2h-4zM10,19h4v2h-4zM3,10h2v4H3zM19,10h2v4h-2z")
     val Metronome = icon("M9,2h6l4,20H5zM10.6,4l-1.9,10h2.6l5.2,-5.6 -0.9,-4.4zM16.9,10.6L13.8,14h1.8zM8.3,16l-0.8,4h9l-0.8,-4z")
     val Annotate = icon("M4.5,19c-1.6,-0.6 -2,-2.6 -0.6,-4.2C6.6,11.7 12,10.6 12,7.6 12,5.8 9.6,5.4 7.4,7.1L6.2,5.5C9.6,2.8 14,3.9 14,7.6c0,4.2 -5.9,5.5 -8.5,8.5 -0.5,0.6 -0.4,1.2 0.1,1.3 1.9,0.4 5.1,-3.6 7.2,-3.6 1.7,0 1.6,1.6 1.9,2.6 0.3,0.9 1.3,0.6 3.8,-0.9l1,1.7c-3.3,2.1 -6,2.5 -6.8,-0.2 -0.2,-0.7 -0.2,-1.2 -0.5,-1.2C11,15.8 7.5,20.1 4.5,19z")
+    val Tie = icon("M2,9c3.5,7.6 16.5,7.6 20,0 -2.6,10.4 -17.4,10.4 -20,0z")
+    val Folder = icon("M10,4H4c-1.1,0 -2,0.9 -2,2v12c0,1.1 0.9,2 2,2h16c1.1,0 2,-0.9 2,-2V8c0,-1.1 -0.9,-2 -2,-2h-8l-2,-2zM20,18H4V6h5.2l2,2H20v10z")
+    val Import = icon("M19,9h-4V3H9v6H5l7,7 7,-7zM11,11V5h2v6h1.2L12,13.2 9.8,11H11zM5,18v2h14v-2H5z")
+    val Refresh = icon("M17.65,6.35C16.2,4.9 14.21,4 12,4c-4.42,0 -7.99,3.58 -7.99,8s3.57,8 7.99,8c3.73,0 6.84,-2.55 7.73,-6h-2.08c-0.82,2.33 -3.04,4 -5.65,4 -3.31,0 -6,-2.69 -6,-6s2.69,-6 6,-6c1.66,0 3.14,0.69 4.22,1.78L13,11h7V4l-2.35,2.35z")
     val Up = icon("M7.41,15.41L12,10.83l4.59,4.58L18,14l-6,-6 -6,6z")
     val Down = icon("M7.41,8.59L12,13.17l4.59,-4.58L18,10l-6,6 -6,-6z")
 }
@@ -84,20 +116,21 @@ fun MusicGlyph(text: String, modifier: Modifier = Modifier, spaceDp: Float = 6f)
 
 fun glyph(vararg cp: Int) = cp.joinToString("") { String(Character.toChars(it)) }
 
-/** Botão da paleta: glifo musical, ícone ou texto curto. */
+/** Botão da paleta: glifo musical, ícone ou texto curto; [name] aparece ao lado do ícone. */
 @Composable
-fun PaletteButton(label: String, on: Boolean = false, enabled: Boolean = true, glyph: String? = null, icon: ImageVector? = null, text: String? = null, space: Float = 6f, width: Dp = 48.dp, onClick: () -> Unit) {
-    Box(
-        Modifier.size(width, 48.dp).clip(RoundedCornerShape(12.dp)).background(if (on) MaterialTheme.colorScheme.primary else Color.Transparent)
-            .clickable(enabled, role = Role.Button, onClick = onClick).semantics { contentDescription = label; selected = on }.alpha(if (enabled) 1f else .35f),
-        contentAlignment = Alignment.Center,
+fun PaletteButton(label: String, on: Boolean = false, enabled: Boolean = true, glyph: String? = null, icon: ImageVector? = null, text: String? = null, space: Float = 6f, width: Dp = 48.dp, name: String? = null, onClick: () -> Unit) {
+    Row(
+        Modifier.height(48.dp).widthIn(min = width).clip(RoundedCornerShape(12.dp)).background(if (on) MaterialTheme.colorScheme.primary else Color.Transparent)
+            .clickable(enabled, role = Role.Button, onClick = onClick).semantics { contentDescription = label; selected = on }.alpha(if (enabled) 1f else .35f).then(if (name != null) Modifier.padding(start = 12.dp, end = 16.dp) else Modifier),
+        Arrangement.Center, Alignment.CenterVertically,
     ) {
         androidx.compose.runtime.CompositionLocalProvider(LocalContentColor provides if (on) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface) {
             when {
-                glyph != null -> MusicGlyph(glyph, Modifier.size(44.dp), space)
+                glyph != null -> MusicGlyph(glyph, Modifier.size(if (name != null) 24.dp else width, 44.dp), space)
                 icon != null -> Icon(icon, null)
                 else -> Text(text ?: label, style = MaterialTheme.typography.labelLarge)
             }
+            if (name != null) Text(name, Modifier.padding(start = 8.dp), style = MaterialTheme.typography.labelLarge)
         }
     }
 }

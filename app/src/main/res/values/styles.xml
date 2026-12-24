@@ -1,7 +1,7 @@
 <resources>
-    <color name="tinta">#1F2A44</color>
+    <color name="tinta">#2140C8</color>
     <style name="Theme.Pautas" parent="android:Theme.Material.Light.NoActionBar">
-        <item name="android:windowBackground">#ECE8DF</item>
+        <item name="android:windowBackground">#DEE4EC</item>
         <item name="android:windowLightStatusBar">true</item>
     </style>
 </resources>
