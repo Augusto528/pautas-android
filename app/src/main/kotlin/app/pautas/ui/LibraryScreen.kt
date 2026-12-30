@@ -1,8 +1,11 @@
 package app.pautas.ui
 
+import android.content.Intent
 import android.net.Uri
 import android.os.SystemClock
+import androidx.activity.compose.LocalActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import android.graphics.Bitmap
 import android.util.Log
@@ -43,11 +46,13 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import app.pautas.BuildConfig
+import app.pautas.DriveSync
 import app.pautas.Release
 import app.pautas.Updater
 import app.pautas.core.io.Library
 import app.pautas.core.io.ScoreInfo
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.text.DateFormat
@@ -75,6 +80,23 @@ fun LibraryScreen(library: Library, onTrain: () -> Unit, onOpen: (String) -> Uni
     } }
     LaunchedEffect(Unit) { EditorModel.awaitSaves(); work {} }
 
+    val activity = LocalActivity.current
+    var syncing by remember { mutableStateOf<Float?>(null) }
+    val answers = remember { Channel<Intent?>(Channel.CONFLATED) }
+    val google = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { answers.trySend(it.data) }
+    /** Sincroniza com o Drive; sozinho, só se já deu certo antes, e calado quando não dá. */
+    fun sync(asked: Boolean) { val a = activity ?: return; if (syncing != null || !asked && !DriveSync.on(a)) return
+        syncing = 0f; scope.launch {
+            try {
+                val t = DriveSync.token(a, if (asked) { p -> google.launch(IntentSenderRequest.Builder(p.intentSender).build()); answers.receive() } else null)
+                if (t != null) { val r = DriveSync.run(a, library, t) { syncing = it }; work {}
+                    val more = r.copies.map { "$it: mudou aqui e no outro aparelho, e as duas ficaram" } + r.problems
+                    if (asked || more.isNotEmpty()) notice = (if (r.sent + r.received == 0) "Tudo igual ao Drive." else "Sincronizado: ${count(r.sent, "enviada", "enviadas")}, ${count(r.received, "recebida", "recebidas")}.") + remarks(more) to null }
+            } catch (e: Exception) { if (e is kotlinx.coroutines.CancellationException) throw e; Log.w("Pautas", "sincronizar", e); if (asked) notice = "Não foi possível sincronizar. ${e.message}." to null }
+            finally { syncing = null }
+        } }
+    LaunchedEffect(Unit) { sync(false) }
+
     var update by remember { mutableStateOf(found) }
     var progress by remember { mutableStateOf<Float?>(null) }
     /** Procura versão nova; sozinho, no máximo de hora em hora e calado quando não há internet. */
@@ -98,6 +120,14 @@ fun LibraryScreen(library: Library, onTrain: () -> Unit, onOpen: (String) -> Uni
         if (a.open != null && a.notice == null) onOpen(a.open) else { a.notice?.let { notice = it to a.open }; work {} }
     }
     var sending by remember { mutableStateOf(false) }
+    var copying by remember { mutableStateOf(false) }
+    var trash by remember { mutableStateOf(emptyList<ScoreInfo>()) }; var trashing by remember { mutableStateOf(false) }
+    LaunchedEffect(list) { trash = withContext(Dispatchers.IO) { library.trash() } }
+    val backup = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/zip")) { uri -> if (uri != null) scope.launch {
+        try { val bad = withContext(Dispatchers.IO) { EditorModel.awaitSaves(); library.backup(context.contentResolver.openOutputStream(uri, "wt") ?: throw java.io.IOException("o destino não aceita gravação")) }
+            notice = "Backup guardado. Para trazer tudo de volta, use Importar e escolha esse arquivo." + (if (bad.isEmpty()) "" else "\n\nFicaram de fora, porque não abriram: ${bad.joinToString(", ")}") to null }
+        catch (e: Exception) { if (e is kotlinx.coroutines.CancellationException) throw e; notice = "Não foi possível fazer o backup: ${e.message}" to null }
+    } }
 
     var packing by remember { mutableStateOf(false) }
     /** Junta a biblioteca num arquivo e abre a lista de apps que podem recebê-lo. */
@@ -118,7 +148,7 @@ fun LibraryScreen(library: Library, onTrain: () -> Unit, onOpen: (String) -> Uni
         Row(Modifier.fillMaxSize()) {
             Cover(Modifier.padding(12.dp).width(if (narrow) 196.dp else 248.dp).fillMaxHeight()) {
                 Text("Pautas", Modifier.padding(start = 24.dp, top = 28.dp, bottom = 24.dp), style = MaterialTheme.typography.headlineLarge)
-                Button({ creating = true }, Modifier.padding(horizontal = 16.dp).fillMaxWidth().height(52.dp), colors = ButtonDefaults.buttonColors(Color.White, MaterialTheme.colorScheme.primary), contentPadding = PaddingValues(horizontal = 12.dp)) { Icon(Icons.Add, null); Spacer(Modifier.width(8.dp)); Text("Nova partitura", maxLines = 1) }
+                Button({ creating = true }, Modifier.padding(horizontal = 16.dp).fillMaxWidth().height(52.dp), colors = ButtonDefaults.buttonColors(Color.White, BRAND), contentPadding = PaddingValues(horizontal = 12.dp)) { Icon(Icons.Add, null); Spacer(Modifier.width(8.dp)); Text("Nova partitura", maxLines = 1) }
                 RailItem("Importar", Icons.Import, Modifier.padding(top = 8.dp), onClick = import)
                 Column(Modifier.weight(1f).padding(vertical = 16.dp).verticalScroll(rememberScrollState())) {
                     if (folders.isNotEmpty()) {
@@ -126,8 +156,9 @@ fun LibraryScreen(library: Library, onTrain: () -> Unit, onOpen: (String) -> Uni
                         for (f in folders) RailItem(f, Icons.Folder, on = folder == f, count = list.orEmpty().count { it.folder == f }) { folder = f }
                     }
                 }
-                if (!list.isNullOrEmpty()) RailItem("Enviar partituras ao Drive", Icons.Share) { sending = true }
-                if (!list.isNullOrEmpty()) RailItem(if (packing) "Juntando..." else "Levar tudo para outro aparelho", Icons.Share) { if (!packing) carry() }
+                if (!list.isNullOrEmpty()) RailItem(if (packing) "Juntando..." else "Enviar ou copiar", Icons.Share) { if (!packing) copying = true }
+                RailItem(syncing?.let { "Sincronizando ${(it * 100).toInt()}%" } ?: "Sincronizar com o Drive", Icons.Sync) { sync(true) }
+                if (trash.isNotEmpty()) RailItem("Lixeira", Icons.Delete, count = trash.size) { trashing = true }
                 RailItem("Treinar com minha letra", Icons.Pen, onClick = onTrain)
                 RailItem("Versão ${BuildConfig.VERSION_NAME}", Icons.Refresh, Modifier.padding(bottom = 16.dp)) { if (update == null) look(true) }
             }
@@ -152,14 +183,29 @@ fun LibraryScreen(library: Library, onTrain: () -> Unit, onOpen: (String) -> Uni
     } }
     moving?.let { s -> TextPrompt("Pasta", s.folder, if (folders.isEmpty()) "Nome da pasta" else folders.joinToString(", "), { moving = null }) { f -> moving = null; work { library.move(s.id, f) } } }
     deleting?.let { s -> AlertDialog({ deleting = null }, { TextButton({ deleting = null; work { library.delete(s.id) } }) { Text("Excluir", color = MaterialTheme.colorScheme.error) } }, dismissButton = { TextButton({ deleting = null }) { Text("Cancelar") } },
-        title = { Text("Excluir \"${s.title}\"?") }, text = { Text("A partitura e todas as suas versões serão apagadas. Não dá para desfazer.") }) }
+        title = { Text("Excluir \"${s.title.ifEmpty { "Sem título" }}\"?") }, text = { Text("Ela vai para a lixeira, de onde você pode recuperá-la por 30 dias.") }) }
+    if (copying) Panel("Enviar ou copiar", { copying = false }, "Cancelar") {
+        @Composable fun Way(title: String, about: String, f: () -> Unit) = OutlinedCard({ copying = false; f() }, Modifier.fillMaxWidth()) { Column(Modifier.padding(16.dp)) { Text(title, style = MaterialTheme.typography.titleMedium); Text(about, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) } }
+        Way("Enviar partituras", "Você escolhe quais. Vão uma por arquivo MusicXML, para o Drive, WhatsApp, e-mail ou outro app.") { sending = true }
+        Way("Levar tudo para outro aparelho", "Um arquivo só, com todas as partituras e pastas. O Pautas do iPad também o abre.") { carry() }
+        Way("Guardar um backup completo", "Tudo como está, com volumes, anotações e versões. Só o Pautas do Android o abre.") { backup.launch("pautas-backup-${java.time.LocalDate.now()}.zip") }
+    }
+    if (trashing && trash.isEmpty()) trashing = false
+    if (trashing) Panel("Lixeira", { trashing = false }) {
+        Text("O que está aqui há mais de 30 dias é apagado de vez.", style = MaterialTheme.typography.bodySmall)
+        for (s in trash) Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) { Text(s.title.ifEmpty { "Sem título" }, maxLines = 1, overflow = TextOverflow.Ellipsis); Text("Excluída em ${s.date()}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+            TextButton({ work { library.destroy(s.id) } }) { Text("Apagar de vez", color = MaterialTheme.colorScheme.error) }
+            FilledTonalButton({ work { library.untrash(s.id) } }) { Text("Recuperar") }
+        }
+    }
     if (sending) SendDialog(library, list.orEmpty().filter { folder == null || it.folder == folder }) { sending = false; if (it != null) notice = it to null }
     notice?.let { (t, id) -> AlertDialog({ notice = null; id?.let(onOpen) }, { Button({ notice = null; id?.let(onOpen) }) { Text(if (id == null) "Entendi" else "Abrir") } }, text = { Text(t) }) }
 }
 
 /** Capa lisa de edição impressa, com a clave gravada em relevo no fundo. */
 @Composable
-private fun Cover(modifier: Modifier, content: @Composable ColumnScope.() -> Unit) = Box(modifier.clip(RoundedCornerShape(20.dp)).background(MaterialTheme.colorScheme.primary)) {
+private fun Cover(modifier: Modifier, content: @Composable ColumnScope.() -> Unit) = Box(modifier.clip(RoundedCornerShape(20.dp)).background(if (androidx.compose.foundation.isSystemInDarkTheme()) Color(0xFF1B2C80) else BRAND)) {
     CompositionLocalProvider(LocalContentColor provides Color.White.copy(alpha = .1f)) { MusicGlyph(glyph(0xE050), Modifier.fillMaxSize().offset(x = 56.dp, y = 60.dp), 74f) }
     CompositionLocalProvider(LocalContentColor provides Color.White) { Column(Modifier.fillMaxSize(), content = content) }
 }
@@ -185,7 +231,7 @@ private fun UpdateCard(r: Release, progress: Float?, install: () -> Unit) = Row(
 
 /** Uma pauta em branco à espera da primeira nota. */
 @Composable
-private fun Empty(create: () -> Unit, import: () -> Unit) {
+private fun Empty(create: () -> Unit, import: () -> Unit) = OnPaper {
     val context = LocalContext.current; val painter = remember { PagePainter(context) }
     Column(Modifier.fillMaxWidth().shadow(3.dp, RoundedCornerShape(3.dp)).background(Color.White).padding(vertical = 48.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         Canvas(Modifier.fillMaxWidth().height(150.dp)) { val k = size.height / 12; val w = size.width / k
@@ -214,7 +260,7 @@ private fun Music(library: Library, s: ScoreInfo, w: Float, h: Float, modifier: 
                 translate(-4f, 7.5f - y); PagePainter(context).draw(this, page.prims.filter { it !is app.pautas.core.layout.Text || it.y > y - 6 }) }     // sem o título, que já vem embaixo
             b.asImageBitmap().also { thumbs.put(key, it) }
         } catch (e: Exception) { Log.w("Pautas", "miniatura de ${s.id}", e); null } } } }
-        image?.let { Image(it, "Começo de ${s.title}", Modifier.fillMaxSize()) }
+        image?.let { Image(it, "Começo de ${s.title.ifEmpty { "Sem título" }}", Modifier.fillMaxSize()) }
     }
 }
 
@@ -223,8 +269,8 @@ private fun ScoreInfo.date() = DateFormat.getDateTimeInstance(DateFormat.MEDIUM,
 
 /** A partitura mexida por último, larga, para continuar de onde parou. */
 @Composable
-private fun LastScore(library: Library, s: ScoreInfo, open: () -> Unit, menu: @Composable () -> Unit) = Column(Modifier.fillMaxWidth().shadow(4.dp, RoundedCornerShape(3.dp)).background(Color.White).clickable(onClick = open)) {
-    Music(library, s, 112f, 24f, Modifier.fillMaxWidth())
+private fun LastScore(library: Library, s: ScoreInfo, open: () -> Unit, menu: @Composable () -> Unit) = Column(Modifier.fillMaxWidth().shadow(4.dp, RoundedCornerShape(3.dp)).background(MaterialTheme.colorScheme.surface).clickable(onClick = open)) {
+    Music(library, s, 112f, 24f, Modifier.fillMaxWidth().background(Color.White))
     HorizontalDivider()
     Row(Modifier.padding(start = 24.dp, end = 12.dp, top = 14.dp, bottom = 14.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
@@ -254,7 +300,7 @@ private fun ScoreCard(library: Library, s: ScoreInfo, open: () -> Unit, menu: @C
 private fun ScoreMenu(s: ScoreInfo, move: () -> Unit, duplicate: () -> Unit, delete: () -> Unit) {
     var menu by remember { mutableStateOf(false) }
     Box {
-        PaletteButton("Opções de ${s.title}", icon = Icons.More) { menu = true }
+        PaletteButton("Opções de ${s.title.ifEmpty { "Sem título" }}", icon = Icons.More) { menu = true }
         DropdownMenu(menu, { menu = false }) {
             DropdownMenuItem({ Text("Mover para pasta") }, { menu = false; move() })
             DropdownMenuItem({ Text("Duplicar") }, { menu = false; duplicate() })

@@ -24,26 +24,38 @@ Cada pull request compila, roda os testes locais e repete o roteiro num emulador
 - **Apagar:** a borracha tira um símbolo de cada vez, sem levar os vizinhos: clave, cifra, armadura, fórmula, barra, acidente, ponto, ligadura, dinâmica, articulação ou uma nota só do acorde. A haste leva a figura toda. A bandeirola só sai se a nota mais longa couber no compasso.
 - **Navegar:** um dedo rola, dois dão zoom.
 - **Editar:** toque numa nota para selecionar, dois toques para o compasso inteiro; no modo Selecionar, arraste para mudar a altura ou marcar uma área. O botão da caneta também seleciona.
-- **Cifra:** escreva acima da pauta, com a caneta: letra de A a G, `#` ou `b`, sufixo (`m`, `7`, `m7`, `7M`, `6`, `9`, `4`, `5`, `11`, `13`, `°`, `+`…) e baixo depois de `/`. O sufixo pode vir depois, ao lado da letra. Toque numa cifra para corrigir ou mudar de lugar; o botão **Cifra** abre a mesma tela para digitar. Vai para o PDF, o MusicXML e a impressão, acompanha o som real e toca na reprodução com som de piano.
+- **Cifra:** escreva acima da pauta, com a caneta: letra de A a G, `#` ou `b`, sufixo (`m`, `7`, `m7`, `7M`, `6`, `9`, `4`, `5`, `11`, `13`, `°`, `+`…) e baixo depois de `/`. O sufixo pode vir depois, ao lado da letra. Toque numa cifra para corrigir ou mudar de lugar; **Texto**, **Cifra** abre a mesma tela para digitar e para copiar as cifras do compasso. Vai para o PDF, o MusicXML e a impressão, acompanha o som real e toca na reprodução com som de piano.
 - **Mais compassos:** o **+** depois da última barra acrescenta quatro; segure para escolher 1, 4, 8 ou 16.
-- **Letra:** selecione a nota onde ela começa e toque em **Letra**. Espaço separa palavras, hífen separa sílabas, `_` prolonga e `*` pula uma nota.
-- **Apoggiatura:** no modo Inserir notas, ligue a apoggiatura e toque na altura desejada, junto da nota. **Oitavas** sobe e desce notas ou põe a linha 8va/8vb, que muda o som e deixa as notas no lugar.
+- **Letra:** selecione a nota onde ela começa e toque em **Texto**, **Letra da música**. Espaço separa palavras, hífen separa sílabas, `_` prolonga e `*` pula uma nota.
+- **Apoggiatura:** no modo Inserir notas, ligue a apoggiatura e toque na altura desejada, junto da nota.
+- **Expressão, Texto e Edição:** os três grupos da barra de baixo. Expressão tem articulações, dinâmica, ligaduras, garfos, trêmulo, quiálteras e as linhas 8va/8vb, que mudam o som e deixam as notas no lugar. Edição move, copia, recorta e cola. Colar num instrumento de outra afinação transpõe a escrita para o som continuar o mesmo.
+- **Vozes:** até quatro por pauta, no botão **Voz**. As ímpares têm a haste para cima.
+- **Modo de leitura:** só a folha na tela. Um toque vira para a frente, um toque na esquerda volta, e o pedal Bluetooth que age como teclado também vira. Um toque no alto traz os botões de tocar e sair.
+- **Teclado:** setas, Ctrl+C, Ctrl+V, Ctrl+Z, espaço para tocar, 1 a 7 para as figuras. A lista completa está no menu, com um teclado ligado.
 - **Som real:** no menu, com instrumentos transpositores. As alturas passam a ser as que soam; o MusicXML e o PDF de uma parte só continuam saindo nas alturas escritas.
-- **Anotar à mão:** desenho livre em azul, preso ao compasso, que o reconhecimento ignora. A borracha tira um traço por vez.
+- **Anotar à mão:** desenho livre em azul, vermelho ou marca-texto, preso ao compasso, que o reconhecimento ignora. A borracha tira um traço por vez.
 - **Reconheci errado:** aparece depois de cada escrita, enquanto ela for a última mudança. Toque nos traços que saíram errados e diga o que eram: a leitura é trocada na hora, num só passo de desfazer, e o desenho vai para "Treinar com minha letra".
-- **Compasso:** toque num compasso e em "Compasso N" para clave, armadura, fórmula, repetições, casas, segno, coda, Fine, D.C. e D.S., andamento e inserir ou excluir. Depois de um salto nada se repete e só a última casa toca.
-- **Quantas cifras couberem:** não há limite por compasso. A ordem no papel manda; quando os tempos acabam, o tempo é dividido ao meio. Pelo botão **Cifra**, "Salvar e pôr outra neste compasso" segue para o próximo lugar livre.
+- **Compasso:** toque num compasso e em "Compasso N" para clave, armadura, fórmula, letra de ensaio, suingue, repetições, casas, segno, coda, Fine, D.C. e D.S., andamento e inserir ou excluir. Depois de um salto nada se repete e só a última casa toca.
+- **Quantas cifras couberem:** não há limite por compasso. A ordem no papel manda; quando os tempos acabam, o tempo é dividido ao meio. Na tela da cifra, "Salvar e pôr outra neste compasso" segue para o próximo lugar livre.
 - **Espaço para escrever:** até encher, o compasso guarda pelo menos 5 espaços de pauta e mais 3 por tempo que falta; completo, volta ao natural, e no PDF não sobra vão. Na tela do compasso, "Alargar o compasso" soma um quarto da largura por vez. A figura em cima da barra, ou ligada por barra de ligação a uma de dentro, fica no compasso que ainda não encheu.
 - **Transpor a partitura:** no menu, de uma oitava abaixo a uma acima: notas, armaduras e cifras, menos a percussão.
-- **Tocar:** o botão com a porcentagem abre o andamento, a contagem de um compasso, o som das cifras e a repetição do trecho. Com notas selecionadas, o botão de tocar da barra de baixo toca só do primeiro ao último compasso delas.
-- **Compartilhar:** PDF, MusicXML, MIDI, áudio ou projeto direto para WhatsApp, e-mail e outros apps, ou salvo num arquivo.
-- **Levar para outro aparelho:** na biblioteca, "Levar tudo para outro aparelho" junta as partituras num `pautas-biblioteca.zip`, com um MusicXML por partitura. No outro aparelho, Android ou iPad, abra o arquivo com o Pautas ou use **Importar**.
-- **Pasta no Google Drive:** "Enviar partituras ao Drive" manda as escolhidas, uma por arquivo `Título.musicxml`, pela lista de apps do Android; escolha o Drive e a pasta. Para pegar, **Importar** e marque quantos arquivos quiser. O seletor do Android mostra o Drive quando o app dele está instalado. Até onde sabemos, o Drive não deixa outro app listar uma pasta inteira, então é a pessoa quem marca os arquivos, também para conferir repetidas antes de enviar.
+- **Tocar:** o botão com a porcentagem abre o andamento, a contagem de um compasso, o som das cifras e a repetição da música ou do trecho. Com notas selecionadas, o botão de tocar da barra de baixo toca só do primeiro ao último compasso delas.
+- **Compartilhar:** PDF da partitura, PDF com todas as partes, MusicXML, MIDI, áudio ou projeto direto para WhatsApp, e-mail e outros apps, ou salvo num arquivo.
+- **Levar para outro aparelho:** na biblioteca, "Enviar ou copiar", "Levar tudo para outro aparelho" junta as partituras num `pautas-biblioteca.zip`, com um MusicXML por partitura. No outro aparelho, Android ou iPad, abra o arquivo com o Pautas ou use **Importar**.
+- **Backup completo:** no mesmo lugar. Leva também volumes, anotações e versões; volta por **Importar**, no Pautas do Android.
+- **Lixeira:** o que se exclui fica 30 dias nela.
+- **Pasta no Google Drive, à mão:** "Enviar ou copiar", "Enviar partituras" manda as escolhidas, uma por arquivo `Título.musicxml`, pela lista de apps do Android; escolha o Drive e a pasta. Para pegar, **Importar** e marque quantos arquivos quiser. O seletor do Android mostra o Drive quando o app dele está instalado. Aqui é a pessoa quem marca os arquivos, também para conferir repetidas antes de enviar.
 - **Repetidas** (`core/io/Shelf.kt`): "mesma música" compara o MusicXML regravado, sem o título; "mesmo título" ignora maiúsculas. Nada é pulado nem trocado sem confirmação. Substituir na biblioteca guarda a partitura anterior nas versões; substituir na pasta grava por cima do arquivo.
 
 ## Visual
 
-O tema parte do lápis de regente: azul para a marca e o que está ativo ou escolhido, vermelho só para o que vai sair ou pede atenção, sobre papel branco. Títulos em Besley, interface em Instrument Sans (`Theme.kt`). As miniaturas da biblioteca são a própria partitura, gravada na hora. A paleta do editor mostra figuras ao inserir, ações quando há notas escolhidas e uma orientação nos outros casos.
+O tema parte do lápis de regente: azul para a marca e o que está ativo ou escolhido, vermelho só para o que vai sair ou pede atenção, sobre papel branco. No tema escuro do Android escurecem as barras e o fundo; a folha continua branca. Títulos em Besley, interface em Instrument Sans (`Theme.kt`). As miniaturas da biblioteca são a própria partitura, gravada na hora. A barra do editor mantém figuras e acidentes no mesmo lugar e junta o resto em três grupos.
+
+## Sincronizar pelo Google Drive
+
+"Sincronizar com o Drive", na biblioteca, pede a conta do Google na primeira vez e depois roda sozinho quando a biblioteca abre (`core/io/Sync.kt`, `DriveSync.kt`). Usa a pasta "Pautas" da raiz do Drive, um `Título.musicxml` por partitura, com `pautasId` e `pautasPasta` nas propriedades do arquivo, o mesmo formato combinado para o app do iPad. A permissão (`drive.file`) só alcança arquivos criados pelo Pautas. Mudou de um lado, vale esse lado, e a versão anterior fica em **Versões**; mudou dos dois, ficam as duas. Excluir não se propaga. Volumes e anotações não vão no MusicXML e continuam em cada aparelho.
+
+Para funcionar, uma vez só, em [console.cloud.google.com](https://console.cloud.google.com): criar um projeto, ativar a Google Drive API, preencher a tela de consentimento OAuth com o escopo `drive.file` e criar uma credencial OAuth do tipo Android com o pacote `app.pautas` e o SHA-1 da chave que assina o APK (`keytool -list -v -keystore ...`). Nada disso entra no código. O app do iPad precisa estar no mesmo projeto para enxergar os mesmos arquivos.
 
 ## Atualizações
 
@@ -57,7 +69,7 @@ A clave pode mudar em qualquer instante do compasso (`Bar.changes`) e vale para 
 
 Área separada, aberta pela biblioteca. A pessoa copia cada símbolo e alguns grupos (colcheias ligadas, acordes, pontos); as amostras ficam em `filesDir/letra/amostras.json` e só saem do tablet por **Exportar amostras**. **Ajustar o reconhecimento** treina no próprio aparelho a última camada da rede, puxada para os pesos de fábrica, e só adota o resultado se ele ler melhor amostras que ficaram fora do ajuste (validação em quatro partes). **Voltar ao original** desfaz.
 
-Medido com 20 pessoas fora do treino, símbolos sozinhos passaram de 93,9% para 97,3% com três amostras de cada; com duas de cada, compassos inteiros de 89,1% para 90,1%; figuras juntas sem mudança relevante (81,0% e 80,5%). **Ler amostras de um arquivo** junta amostras exportadas antes, neste ou em outro aparelho, sem repetir. As correções feitas no editor entram na mesma lista; as de cifra ficam guardadas, mas o ajuste ainda não as usa, porque só mexe na rede de figuras e sinais.
+Medido com 20 pessoas fora do treino, símbolos sozinhos passaram de 93,9% para 97,3% com três amostras de cada; com duas de cada, compassos inteiros de 89,1% para 90,1%; figuras juntas sem mudança relevante (81,0% e 80,5%). **Ler amostras de um arquivo** junta amostras exportadas antes, neste ou em outro aparelho, sem repetir. As correções feitas no editor entram na mesma lista; com oito cifras corrigidas ou mais, o ajuste alcança também a rede que lê as letras das cifras, com a mesma prova antes de adotar.
 
 As amostras de grupos servem para conferir o ajuste e para tirar exemplos de cabeças de nota.
 

@@ -41,9 +41,9 @@ class Library(private val root: File) {
     }
 
     /** Partituras abertas no editor: a sincronização não mexe nelas por trás dele. */
-    private val busy = HashSet<String>()
-    fun open(id: String) { synchronized(busy) { busy += id } }
-    fun closed(id: String) { synchronized(busy) { busy -= id } }
+    private val busy = HashMap<String, Int>()      // quantas vezes: ao recriar a tela, a nova abre antes de a antiga fechar
+    fun open(id: String) { synchronized(busy) { busy[id] = (busy[id] ?: 0) + 1 } }
+    fun closed(id: String) { synchronized(busy) { busy[id]?.let { if (it > 1) busy[id] = it - 1 else busy -= id } } }
     /** Faz [f] só se a partitura não estiver aberta nem for aberta enquanto isso. */
     fun ifClosed(id: String, f: () -> Boolean): Boolean = synchronized(busy) { id !in busy && dir(id).exists() && f() }
 

@@ -34,6 +34,7 @@ import kotlin.concurrent.thread
 
 enum class Export(val label: String, val ext: String, val mime: String) {
     PDF("PDF para impressão", "pdf", "application/pdf"),
+    PARTS("PDF com todas as partes, uma depois da outra", "pdf", "application/pdf"),
     XML("MusicXML, para outros editores", "musicxml", "application/vnd.recordare.musicxml+xml"),
     MIDI("MIDI", "mid", "audio/midi"),
     WAV("Áudio WAV", "wav", "audio/x-wav"),
@@ -44,7 +45,7 @@ fun export(context: Context, uri: Uri, kind: Export, score: Score, only: Int?, i
     write(context, context.contentResolver.openOutputStream(uri, "wt") ?: throw IOException("o destino não aceita gravação"), kind, score, only, ids, chords, progress)
 
 /** Nome de arquivo da partitura ou da parte avulsa. */
-fun fileName(score: Score, kind: Export, only: Int?) = (score.title.ifBlank { "Partitura" } + (only?.takeIf { kind == Export.PDF }?.let { " - ${score.parts[it].name}" } ?: "")).replace(Regex("[\\\\/:*?\"<>|\\p{Cntrl}]"), "_").take(80) + ".${kind.ext}"
+fun fileName(score: Score, kind: Export, only: Int?) = (score.title.ifBlank { "Partitura" } + (if (kind == Export.PARTS) " - partes" else only?.takeIf { kind == Export.PDF }?.let { " - ${score.parts[it].name}" } ?: "")).replace(Regex("[\\\\/:*?\"<>|\\p{Cntrl}]"), "_").take(80) + ".${kind.ext}"
 
 /** Prepara os arquivos numa pasta temporária do app; [send] os entrega. */
 fun prepare(context: Context, files: List<Pair<String, (OutputStream) -> Unit>>): List<File> {
@@ -64,7 +65,8 @@ fun send(context: Context, files: List<File>, mime: String) {
 fun write(context: Context, out: OutputStream, kind: Export, score: Score, only: Int?, ids: () -> Long, chords: Boolean, progress: (Float) -> Unit) {
     out.buffered().use { o ->
         when (kind) {
-            Export.PDF -> pdf(context, score.forPaper(only, ids), only, o)
+            Export.PDF -> pdf(context, score.forPaper(only, ids), listOf(only), o)
+            Export.PARTS -> pdf(context, score.forPaper(0, ids), score.parts.indices.toList(), o, progress)
             Export.XML -> o.write(MusicXml.write(score, ids).toByteArray())
             Export.MIDI -> o.write(Midi.write(score))
             Export.PROJECT -> o.write(Library.encode(score).toByteArray())
@@ -84,23 +86,22 @@ fun print(context: Context, score: Score, only: Int?, ids: () -> Long) {
         override fun onLayout(old: PrintAttributes?, new: PrintAttributes, cancel: CancellationSignal, done: LayoutResultCallback, extras: Bundle?) =
             done.onLayoutFinished(PrintDocumentInfo.Builder("$name.pdf").setContentType(PrintDocumentInfo.CONTENT_TYPE_DOCUMENT).build(), false)
         override fun onWrite(pages: Array<out PageRange>, to: ParcelFileDescriptor, cancel: CancellationSignal, done: WriteResultCallback) {
-            thread { try { FileOutputStream(to.fileDescriptor).let { pdf(context, s, only, it); it.flush() }; done.onWriteFinished(arrayOf(PageRange.ALL_PAGES)) } catch (e: Exception) { Log.e("Pautas", "imprimir", e); done.onWriteFailed(e.message) } }
+            thread { try { FileOutputStream(to.fileDescriptor).let { pdf(context, s, listOf(only), it); it.flush() }; done.onWriteFinished(arrayOf(PageRange.ALL_PAGES)) } catch (e: Exception) { Log.e("Pautas", "imprimir", e); done.onWriteFailed(e.message) } }
         }
     }, PrintAttributes.Builder().setMediaSize(if (score.landscape) a4.asLandscape() else a4.asPortrait()).build())
 }
 
-private fun pdf(context: Context, score: Score, only: Int?, out: OutputStream) {
-    val layout = Engraver(score, only).layout()
-    val painter = PagePainter(context)
-    val k = (if (score.landscape) 297 else 210) / 25.4f * 72 / layout.pages[0].w      // espaços de pauta → pontos
-    val doc = PdfDocument()
+/** Um só PDF com a partitura geral (nulo) ou cada parte de [which], na ordem. */
+private fun pdf(context: Context, score: Score, which: List<Int?>, out: OutputStream, progress: (Float) -> Unit = {}) {
+    val painter = PagePainter(context); val doc = PdfDocument(); var n = 0
     try {
-        layout.pages.forEachIndexed { i, p ->
-            val page = doc.startPage(PdfDocument.PageInfo.Builder(Math.round(p.w * k), Math.round(p.h * k), i + 1).create())
+        which.forEachIndexed { i, only -> for (p in Engraver(score, only).layout().pages) {
+            val k = (if (score.landscape) 297 else 210) / 25.4f * 72 / p.w      // espaços de pauta → pontos
+            val page = doc.startPage(PdfDocument.PageInfo.Builder(Math.round(p.w * k), Math.round(p.h * k), ++n).create())
             page.canvas.scale(k, k)
             painter.draw(page.canvas, p.prims, PagePainter.PRINT, PagePainter.PRINT)
             doc.finishPage(page)
-        }
+        }; progress((i + 1f) / which.size) }
         doc.writeTo(out)
     } finally { doc.close() }
 }

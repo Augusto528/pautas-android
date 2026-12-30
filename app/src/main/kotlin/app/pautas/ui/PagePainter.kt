@@ -7,6 +7,7 @@ import android.graphics.Path
 import android.graphics.Typeface
 import app.pautas.R
 import app.pautas.core.layout.*
+import app.pautas.core.model.Pen
 
 /** Desenha as primitivas da gravação num Canvas (tela, PDF). Unidade: espaço de pauta. */
 class PagePainter(context: Context) {
@@ -38,7 +39,7 @@ class PagePainter(context: Context) {
                 c.drawPath(path, fill)
             }
             is Ink -> {
-                ink.color = if (color == INK || color == PRINT) NOTE else color
+                ink.color = if (color == INK || color == PRINT) color(p.pen) else color; ink.strokeWidth = width(p.pen)
                 path.rewind(); path.moveTo(p.xs[0], p.ys[0]); if (p.xs.size == 1) path.lineTo(p.xs[0] + .01f, p.ys[0])
                 for (i in 1 until p.xs.size) path.lineTo(p.xs[i], p.ys[i])
                 c.drawPath(path, ink)
@@ -58,6 +59,8 @@ class PagePainter(context: Context) {
         const val PRINT = 0xFF000000.toInt()
         /** Anotações à mão. */
         const val NOTE = 0xFF2140C8.toInt()
+        fun color(p: Pen) = when (p) { Pen.BLUE -> NOTE; Pen.RED -> 0xFFD3302B.toInt(); Pen.MARKER -> 0x66FFC800 }
+        fun width(p: Pen) = if (p == Pen.MARKER) 1.6f else .28f
         const val GHOST = 0xFFCDD4E0.toInt()
     }
 }

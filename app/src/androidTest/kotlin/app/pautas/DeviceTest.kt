@@ -188,10 +188,11 @@ class DeviceTest {
 
     @Test fun exportaTudo() {
         val s = sample(); val dir = rule.activity.getExternalFilesDir(null)!!
-        val f = Export.entries.associateWith { k -> File(dir, "estudo.${k.ext}").also { val ids = Ids(1000); export(rule.activity, Uri.fromFile(it), k, s, null, ids) {} } }
+        val f = Export.entries.associateWith { k -> File(dir, "estudo-${k.name.lowercase()}.${k.ext}").also { val ids = Ids(1000); export(rule.activity, Uri.fromFile(it), k, s, null, ids) {} } }
         sh("mkdir -p $OUT"); for (x in f.values) sh("cp $x $OUT/")
         PdfRenderer(ParcelFileDescriptor.open(f[Export.PDF], ParcelFileDescriptor.MODE_READ_ONLY)).use { r ->
             assertEquals(Engraver(s).layout().pages.size, r.pageCount)
+            PdfRenderer(ParcelFileDescriptor.open(f[Export.PARTS], ParcelFileDescriptor.MODE_READ_ONLY)).use { p -> assertEquals(s.parts.indices.sumOf { Engraver(s, it).layout().pages.size }, p.pageCount) }
             r.openPage(0).use { pg ->
                 val b = Bitmap.createBitmap(pg.width, pg.height, Bitmap.Config.ARGB_8888)
                 pg.render(b, null, null, PdfRenderer.Page.RENDER_MODE_FOR_PRINT)

@@ -62,7 +62,8 @@ class Engraver(private val score: Score, private val only: Int? = null) {
         val measured = measureAll()
 
         var y = margin
-        val title = if (score.title.isEmpty()) null else Text(score.title, pageW / 2, y + 3f, shrink(score.title, 4f, 1f), Align.CENTER, bold = true)
+        val title = if (score.title.isBlank() || score.title == "Sem título") null         // versões antigas gravavam esse texto como título
+            else Text(score.title, pageW / 2, y + 3f, shrink(score.title, 4f, 1f), Align.CENTER, bold = true)
         title?.let { pages[0].prims += it; y += 4.5f }
         only?.let { pages[0].prims += Text(score.parts[it].name, margin, y + 1f, shrink(score.parts[it].name, 2f, .48f)) }
         if (score.composer.isNotEmpty()) pages[0].prims += Text(score.composer, pageW - margin, y + 1f, shrink(score.composer, 1.8f, if (only != null) .48f else 1f), Align.RIGHT)
@@ -629,12 +630,8 @@ class Engraver(private val score: Score, private val only: Int? = null) {
             }
         }
         e.dynamic?.let { d -> out.tag(Mark.Dyn(e.id)) {
-            val cp = when (d) {
-                Dynamic.PPP -> 0xE52A; Dynamic.PP -> 0xE52B; Dynamic.P -> 0xE520; Dynamic.MP -> 0xE52C; Dynamic.MF -> 0xE52D; Dynamic.F -> 0xE522
-                Dynamic.FF -> 0xE52F; Dynamic.FFF -> 0xE530; Dynamic.SF -> 0xE536; Dynamic.SFZ -> 0xE539; Dynamic.FP -> 0xE534
-            }
             val y = max(6.2f, c.bottom + 1.5f)
-            out += Glyph(cp, cx - .4f * d.name.length - .3f, y, e.id); c.bottom = y + .5f
+            out += Glyph(Smufl.dynamic(d), cx - .4f * d.name.length - .3f, y, e.id); c.bottom = y + .5f
         } }
         e.text?.let { t -> val y = min(-1.5f, c.top - .8f); out.tag(Mark.Words(e.id)) { out += Text(t, c.x, y, 1.7f, italic = true, ref = e.id) }; c.top = y - 1.5f }
     }
