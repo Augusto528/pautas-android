@@ -6,8 +6,11 @@ import kotlin.math.max
 /** Edição recusada; a mensagem vai para a tela. */
 class EditException(message: String) : Exception(message)
 
-/** Trecho copiado: para cada pauta selecionada, os eventos de cada compasso, com as ligaduras e os garfos entre eles. */
-data class Clip(val staves: List<List<List<List<Event>>>>, val spans: List<List<Span>> = emptyList())
+/**
+ * Trecho copiado: para cada pauta selecionada, os eventos de cada compasso, com as ligaduras e os garfos entre eles e as cifras acima deles
+ * (as do primeiro compasso contam a partir da primeira nota copiada). [from]: instrumento de cada pauta, para a música soar igual em outro.
+ */
+data class Clip(val staves: List<List<List<List<Event>>>>, val spans: List<List<Span>> = emptyList(), val chords: List<List<List<ChordAt>>> = emptyList(), val from: List<Instrument> = emptyList())
 
 /**
  * Operações de edição. Todas são puras: recebem a partitura e devolvem outra (estrutura compartilhada),
@@ -180,6 +183,7 @@ class Edits(private val newId: () -> Long) {
             is Mark.Dot -> s.event(find(s, k.id) ?: return s).dur.let { setDuration(s, k.id, it.base, max(0, it.dots - 1)) }
             is Mark.Art -> event { it.copy(articulations = it.articulations - k.a) }
             is Mark.Dyn -> event { it.copy(dynamic = null) }
+            is Mark.Tremolo -> event { it.copy(tremolo = 0) }
             is Mark.Words -> event { it.copy(text = null) }
             is Mark.Tie -> event { e -> e.copy(notes = e.notes.map { if (it.pitch.diatonic == k.diatonic) it.copy(tie = false) else it }) }
             is Mark.Group -> toggleTuplet(s, setOf(k.id), 3, 2)
@@ -217,6 +221,7 @@ class Edits(private val newId: () -> Long) {
             } }
             is Mark.Repeat -> editMeasure(s, k.measure) { it.copy(repeatStart = false) }
             is Mark.Sign -> editMeasure(s, k.measure) { if (k.coda) it.copy(coda = false) else it.copy(segno = false) }
+            is Mark.Rehearsal -> toggleRehearsal(s, k.measure)
             is Mark.Jump -> editMeasure(s, k.measure) { it.copy(toCoda = false, fine = false, jump = null) }
             is Mark.Whole, is Mark.Flag -> s
         }
@@ -320,6 +325,12 @@ class Edits(private val newId: () -> Long) {
         }
     }
 
+    /** Põe [strokes] traços de trêmulo nas notas ou os retira, se todas já os têm. */
+    fun toggleTremolo(score: Score, ids: Set<Long>, strokes: Int): Score {
+        val off = score.locate().filter { it.second.id in ids && !it.second.isRest }.all { it.second.tremolo == strokes }
+        return mapEvents(score, ids) { e, _, _ -> if (e.isRest) e else e.copy(tremolo = if (off) 0 else strokes) }
+    }
+
     fun setDynamic(score: Score, ids: Set<Long>, d: Dynamic?) = mapEvents(score, ids) { e, _, _ -> e.copy(dynamic = d) }
     fun setText(score: Score, id: Long, t: String?) = mapEvents(score, setOf(id)) { e, _, _ -> e.copy(text = t?.trim()?.ifEmpty { null }) }
 
@@ -391,8 +402,8 @@ class Edits(private val newId: () -> Long) {
 
     // ---- anotações ----
 
-    fun draw(score: Score, part: Int, staff: Int, measure: Int, xs: List<Float>, ys: List<Float>): Score =
-        score.copy(drawings = score.drawings + Drawing(newId(), score.parts[part].id, staff, measure, xs, ys))
+    fun draw(score: Score, part: Int, staff: Int, measure: Int, xs: List<Float>, ys: List<Float>, pen: Pen = Pen.BLUE): Score =
+        score.copy(drawings = score.drawings + Drawing(newId(), score.parts[part].id, staff, measure, xs, ys, pen))
 
     /** Liga cada nota à mesma altura do evento seguinte (ou desliga, se todas já estão ligadas). */
     fun toggleTie(score: Score, ids: Set<Long>): Score {
@@ -452,8 +463,8 @@ class Edits(private val newId: () -> Long) {
     // ---- área de transferência ----
 
     fun copy(score: Score, ids: Set<Long>): Clip {
-        val from = score.parts.flatMap { it.staves }.filter { st -> st.bars.any { b -> b.voices.any { v -> v.any { it.id in ids } } } }
-        val staves = from.map { st -> st.bars.map { b -> b.voices.map { v ->
+        val from = score.parts.flatMap { p -> p.staves.map { it to p.inst } }.filter { (st) -> st.bars.any { b -> b.voices.any { v -> v.any { it.id in ids } } } }
+        val staves = from.map { (st) -> st.bars.map { b -> b.voices.map { v ->
             // pedaço de quiáltera leva a figura comum: sozinho, deixaria uma fração de tempo
             val part = v.filter { it.id !in ids }.mapNotNull { it.dur.tuplet?.id }.toSet()
             v.filter { it.id in ids }.map { if (it.dur.tuplet?.id in part) it.copy(dur = it.dur.copy(tuplet = null)) else it }
@@ -461,7 +472,27 @@ class Edits(private val newId: () -> Long) {
         if (staves.isEmpty()) return Clip(emptyList())
         val first = staves.minOf { st -> st.indexOfFirst { b -> b.any { it.isNotEmpty() } } }
         val last = staves.maxOf { st -> st.indexOfLast { b -> b.any { it.isNotEmpty() } } }
-        return Clip(staves.map { it.subList(first, last + 1) }, from.map { st -> st.spans.filter { it.type.octave == 0 && it.start in ids && it.end in ids } })
+        val chords = from.map { (st) -> (first..last).map { m ->
+            val on = st.bars[m].voices.flatMap { v -> v.zip(v.runningFold(0) { t, e -> t + e.ticks }) }.filter { it.first.id in ids }
+            val a = on.minOfOrNull { it.second } ?: 0; val b = on.maxOfOrNull { (e, t) -> t + e.ticks } ?: if (m in first + 1 until last) Int.MAX_VALUE else 0
+            st.bars[m].chords.filter { it.tick in a until b }.map { if (m == first) it.copy(tick = it.tick - a) else it }
+        } }
+        return Clip(staves.map { it.subList(first, last + 1) }, from.map { (st) -> st.spans.filter { it.type.octave == 0 && it.start in ids && it.end in ids } }, chords, from.map { it.second })
+    }
+
+    /** Só as cifras do compasso [m]. */
+    fun copyChords(score: Score, part: Int, staff: Int, m: Int) = Clip(listOf(listOf(emptyList())), chords = listOf(listOf(score.bar(part, staff, m).chords)), from = listOf(score.parts[part].inst))
+
+    /** Leva a música escrita para [from] ao instrumento de [to] sem mudar o som, na oitava que couber melhor nele. Quem só muda de oitava conta como não transpositor. */
+    private fun mover(score: Score, clip: List<List<List<Event>>>, from: Instrument?, to: Part): ((Pitch, Int) -> Pitch)? {
+        fun Instrument.semi() = if (transposing) semis else 0
+        fun Instrument.step() = if (transposing) steps else 0
+        if (from == null || score.concert || from.drums || to.inst.drums || from.semi() == to.inst.semi()) return null
+        val semis = from.semi() - to.inst.semi(); val steps = from.step() - to.inst.step()
+        val all = clip.flatten().flatten().flatMap { it.notes }.map { it.pitch.midi + semis + to.inst.semis }
+        val up = listOf(0, 1, -1, 2, -2).minBy { o -> all.count { it + 12 * o !in to.inst.low..to.inst.high } }
+        return { p, m -> val midi = p.midi + semis + 12 * up; val n = Pitch.ofDiatonic(p.diatonic + steps + 7 * up); val a = midi - n.midi
+            if (a in -2..2) n.copy(alter = a) else Pitch.ofMidi(midi, score.writtenKey(to, m)) }
     }
 
     /** Cola a partir de [at]: o primeiro compasso entra na posição, os do meio são substituídos e, no último, fica o que vem depois do trecho colado. */
@@ -475,10 +506,19 @@ class Edits(private val newId: () -> Long) {
         clip.staves.forEachIndexed { i, bars ->
             val (p, s) = flat.getOrNull(start + i) ?: return@forEachIndexed
             val new = HashMap<Long, Long>()
+            val move = mover(score, bars, clip.from.getOrNull(i), out.parts[p])
+            val spot = out.bar(p, s, at.measure).voices.getOrElse(at.voice) { emptyList() }.take(at.index).sumOf { it.ticks }
             bars.forEachIndexed { b, voices ->
+                val m = at.measure + b
+                clip.chords.getOrNull(i)?.takeIf { l -> l.any { it.isNotEmpty() } }?.get(b)?.let { l ->
+                    val lead = if (b == 0) spot else 0; val len = voices.maxOfOrNull { v -> v.sumOf { it.ticks } } ?: 0; val cap = out.capacity(m)
+                    val new = l.map { c -> ChordAt(c.tick + lead, move?.let { f -> Chords.map(c.text) { f(it, m) } } ?: c.text) }.filter { it.tick < cap }
+                    val over = if (b < bars.lastIndex || len == 0) lead until cap else lead until lead + len
+                    out = out.editStaff(p, s) { st -> st.copy(bars = st.bars.mapAt(m) { x -> x.copy(chords = (x.chords.filter { c -> c.tick !in over && new.none { it.tick == c.tick } } + new).sortedBy { it.tick }) }) }
+                }
                 voices.forEachIndexed { v, evs ->
                     if (evs.isNotEmpty()) {
-                        val fresh = refresh(evs, new)
+                        val fresh = refresh(evs, new).map { e -> if (move == null) e else e.copy(notes = e.notes.map { it.copy(pitch = move(it.pitch, m)) }.sortedBy { it.pitch }, graces = e.graces.map { move(it, m) }) }
                         val l = Loc(p, s, at.measure + b, v, if (b == 0) at.index else 0)
                         out = if (b == 0) fresh.foldIndexed(out) { k, sc, e -> insert(sc, l.copy(index = l.index.coerceAtMost(sc.voice(l).size - k) + k), e) }
                         else out.editVoice(l) { old ->
@@ -515,8 +555,8 @@ class Edits(private val newId: () -> Long) {
         ms.addAll(at, List(n) { Measure(barline = if (final && it == n - 1) Barline.FINAL else Barline.NORMAL) })
         // Ao inserir antes do primeiro compasso, fórmula, armadura e andamento passam para o novo início.
         if (at == 0 && old.isNotEmpty()) {
-            ms[0] = Measure(old[0].time, old[0].key, old[0].bpm, old[0].tempoText)
-            ms[n] = old[0].copy(time = null, key = null, bpm = null, tempoText = null)
+            ms[0] = Measure(old[0].time, old[0].key, old[0].bpm, old[0].tempoText, swing = old[0].swing)
+            ms[n] = old[0].copy(time = null, key = null, bpm = null, tempoText = null, swing = null)
         }
         return score.copy(measures = ms, drawings = score.drawings.map { if (it.measure >= at) it.copy(measure = it.measure + n) else it }, parts = score.parts.map { p -> p.copy(staves = p.staves.map { st ->
             st.copy(bars = st.bars.toMutableList().apply { addAll(at, List(n) { Bar() }) })
@@ -530,8 +570,9 @@ class Edits(private val newId: () -> Long) {
         if (to + 1 < ms.size) {
             val t = (from..to).mapNotNull { ms[it].time }.lastOrNull()
             val k = (from..to).mapNotNull { ms[it].key }.lastOrNull()
+            val sw = (from..to).mapNotNull { ms[it].swing }.lastOrNull()
             val b = ms.subList(from, to + 1).lastOrNull { it.bpm != null }
-            ms[to + 1] = ms[to + 1].let { it.copy(time = it.time ?: t, key = it.key ?: k, bpm = it.bpm ?: b?.bpm, tempoText = it.tempoText ?: b?.tempoText?.takeIf { _ -> it.bpm == null }) }
+            ms[to + 1] = ms[to + 1].let { it.copy(time = it.time ?: t, key = it.key ?: k, swing = it.swing ?: sw, bpm = it.bpm ?: b?.bpm, tempoText = it.tempoText ?: b?.tempoText?.takeIf { _ -> it.bpm == null }) }
         } else ms[from - 1] = ms[from - 1].copy(barline = ms[to].barline)
         ms.subList(from, to + 1).clear()
         return cleanSpans(score.copy(measures = ms, drawings = score.drawings.filter { it.measure !in from..to }.map { if (it.measure > to) it.copy(measure = it.measure - (to - from + 1)) else it }, parts = score.parts.map { p -> p.copy(staves = p.staves.map { st ->
@@ -545,6 +586,15 @@ class Edits(private val newId: () -> Long) {
     }
 
     fun editMeasure(score: Score, m: Int, f: (Measure) -> Measure) = score.copy(measures = score.measures.mapAt(m, f))
+
+    /** Põe ou tira a letra de ensaio do compasso [m]. Enquanto todas seguem a ordem A, B, C..., as outras se acertam sozinhas. */
+    fun toggleRehearsal(score: Score, m: Int): Score {
+        fun letter(i: Int): String = (if (i >= 26) letter(i / 26 - 1) else "") + ('A' + i % 26)
+        val old = score.measures.mapNotNull { it.rehearsal }; val auto = old == old.indices.map(::letter); val on = score.measures[m].rehearsal == null
+        var i = 0
+        return score.copy(measures = score.measures.mapIndexed { k, x -> val has = if (k == m) on else x.rehearsal != null
+            if (!has) x.copy(rehearsal = null) else { val t = letter(i++); x.copy(rehearsal = if (auto || k == m) t else x.rehearsal) } })
+    }
 
     fun setKey(score: Score, m: Int, key: Int) = editMeasure(score, m) { it.copy(key = key) }
 
@@ -640,7 +690,7 @@ class Edits(private val newId: () -> Long) {
                     durs.forEachIndexed { i, d ->
                         val last = i == durs.lastIndex && here == left
                         out[m] += Event(id, d, e.notes.map { it.copy(tie = if (last) it.tie else true) },
-                            if (first) e.articulations else emptySet(), if (first) e.dynamic else null, if (first) e.text else null, if (first) e.graces else emptyList(), if (first) e.lyrics else emptyList())
+                            if (first) e.articulations else emptySet(), if (first) e.dynamic else null, if (first) e.text else null, if (first) e.graces else emptyList(), if (first) e.lyrics else emptyList(), e.tremolo)
                         id = newId(); first = false
                     }
                     left -= here; used += here

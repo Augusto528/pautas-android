@@ -10,6 +10,7 @@ import android.view.View
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -21,6 +22,7 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.platform.LocalContext
@@ -64,20 +66,25 @@ fun TrainingScreen(store: HandStore, onBack: () -> Unit) {
         n = store.merge(try { Samples.decode(text) } catch (e: IllegalArgumentException) { throw IOException("Este não é um arquivo de amostras do Pautas", e) })
     } } }
 
+    val all = Exercise.all; val count = remember(samples) { samples.orEmpty().groupingBy { it.exercicio }.eachCount() }
+    val useful = remember(samples) { samples.orEmpty().count { it.simbolo in SymbolNet.CLASSES || it.simbolo == null && it.esperado.isNotEmpty() } }
+    val chords = remember(samples) { samples.orEmpty().count { it.exercicio == "cifra" } }; val ready = useful >= MIN || chords >= MIN_CHORDS
+
     fun adjust() { scope.launch {
         progress = 0f
         try {
-            val f = withContext(Dispatchers.Default) { Trainer(store.samples()).fit { progress = it }.also { if (it.better) store.adopt(it) else store.reset() } }
-            adjusted = f.better
-            notice = if (f.better) "Pronto: o app agora lê melhor a sua letra. Em amostras que ficaram fora do ajuste, passou de ${f.before} para ${f.after} certas em ${f.total}. Vale a partir da próxima partitura que você abrir."
-                else "O reconhecimento original já lê a sua letra tão bem quanto o ajustado (${f.before} certas em ${f.total}), então ele foi mantido. Mais amostras podem mudar isso."
+            val done = withContext(Dispatchers.Default) { val l = store.samples()
+                val signs = if (useful >= MIN) Trainer(l).fit { progress = it } else null; val letters = if (chords >= MIN_CHORDS) Trainer.chords(l) else null
+                store.reset(); if (signs?.better == true) store.adopt(signs); if (letters?.better == true) store.adoptChords(letters)
+                listOfNotNull(signs?.let { "Figuras e sinais" to it }, letters?.let { "Cifras" to it }) }
+            adjusted = done.any { it.second.better }
+            notice = done.joinToString("\n\n") { (what, f) -> if (f.better) "$what: o app agora lê melhor a sua letra. Em amostras que ficaram fora do ajuste, passou de ${f.before} para ${f.after} certas em ${f.total}."
+                else "$what: o reconhecimento original já lê a sua letra tão bem quanto o ajustado (${f.before} certas em ${f.total}), então ele foi mantido." }.ifEmpty { "As cifras guardadas ainda não bastam para um ajuste." } +
+                if (adjusted) "\n\nVale a partir da próxima partitura que você abrir." else ""
         } catch (e: Exception) { if (e is CancellationException) throw e; notice = e.message ?: "Algo deu errado" }
         progress = null
     } }
 
-    val all = Exercise.all; val count = remember(samples) { samples.orEmpty().groupingBy { it.exercicio }.eachCount() }
-    // cifras corrigidas no editor ficam guardadas, mas o ajuste ainda só alcança figuras e sinais
-    val useful = remember(samples) { samples.orEmpty().count { it.simbolo in SymbolNet.CLASSES || it.simbolo == null && it.esperado.isNotEmpty() } }
     val current = all.firstOrNull { it.id == at }
     if (current != null) {
         Practice(current, count[current.id] ?: 0, all.indexOf(current) + 1, all.size, { at = null }, { at = all.getOrNull(all.indexOf(current) + 1)?.id }, { work { store.remove(current.id) } }) { ink ->
@@ -94,20 +101,20 @@ fun TrainingScreen(store: HandStore, onBack: () -> Unit) {
             FlowRow(Modifier.padding(vertical = 12.dp), Arrangement.spacedBy(8.dp), itemVerticalAlignment = Alignment.CenterVertically) {
                 val total = samples?.size ?: 0; val idle = progress == null
                 Button({ at = (all.firstOrNull { it.id !in count } ?: all.minBy { count.getValue(it.id) }).id }, enabled = samples != null && idle) { Text(if (total == 0) "Começar" else "Continuar") }
-                FilledTonalButton(::adjust, enabled = useful >= MIN && idle) { Text("Ajustar o reconhecimento") }
+                FilledTonalButton(::adjust, enabled = ready && idle) { Text("Ajustar o reconhecimento") }
                 OutlinedButton({ save.launch("pautas-amostras.json") }, enabled = total > 0 && idle) { Text("Exportar amostras") }
                 OutlinedButton({ pick.launch(arrayOf("*/*")) }, enabled = samples != null && idle) { Text("Ler amostras de um arquivo") }
                 if (adjusted) TextButton({ work({ notice = "O app voltou ao reconhecimento original. Suas amostras continuam guardadas." }) { store.reset() } }, enabled = idle) { Text("Voltar ao original") }
                 if (total > 0) TextButton({ clearing = true }, enabled = idle) { Text("Apagar tudo", color = MaterialTheme.colorScheme.error) }
             }
             progress?.let { p -> LinearProgressIndicator({ p }, Modifier.fillMaxWidth()) }
-            Text(when { progress != null -> "Ajustando à sua letra..."; adjusted -> "Ajuste à sua letra em uso."; useful < MIN -> "Escreva pelo menos $MIN amostras para poder ajustar ($useful até agora)."; else -> "Reconhecimento original em uso." },
+            Text(when { progress != null -> "Ajustando à sua letra..."; adjusted -> "Ajuste à sua letra em uso."; !ready -> "Escreva pelo menos $MIN amostras ($useful até agora) ou corrija $MIN_CHORDS cifras no editor ($chords até agora) para poder ajustar."; else -> "Reconhecimento original em uso." },
                 Modifier.padding(vertical = 4.dp), style = MaterialTheme.typography.bodySmall)
             LazyVerticalGrid(GridCells.Adaptive(220.dp), contentPadding = PaddingValues(vertical = 12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 for ((section, l) in all.groupBy { it.section }) {
                     item(span = { GridItemSpan(maxLineSpan) }) { Text(section, Modifier.padding(top = 8.dp), style = MaterialTheme.typography.titleMedium) }
                     items(l, { it.id }) { e -> Card(Modifier.clickable(enabled = progress == null) { at = e.id }, colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)) {
-                        ModelPreview(e, Modifier.fillMaxWidth().height(84.dp))
+                        ModelPreview(e, Modifier.fillMaxWidth().height(84.dp).background(Color.White))
                         Column(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 14.dp)) {
                             Text(e.title); val n = count[e.id] ?: 0
                             Text(if (n == 0) "Nenhuma amostra" else if (n == 1) "1 amostra" else "$n amostras", style = MaterialTheme.typography.bodySmall, color = if (n == 0) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.primary)
@@ -123,6 +130,7 @@ fun TrainingScreen(store: HandStore, onBack: () -> Unit) {
 }
 
 private const val MIN = 40
+private const val MIN_CHORDS = 8
 
 /** O modelo do exercício gravado numa pauta. */
 @Composable

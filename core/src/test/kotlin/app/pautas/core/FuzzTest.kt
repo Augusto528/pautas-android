@@ -27,14 +27,14 @@ class FuzzTest {
 
     /** Uma edição qualquer, como as que a tela oferece. */
     private fun step(s: Score, ed: Edits, r: Random, id: () -> Long): Pair<String, () -> Score> {
-        val m = r.nextInt(s.measures.size); val p = r.nextInt(s.parts.size); val st = r.nextInt(s.parts[p].staves.size); val v = r.nextInt(2)
+        val m = r.nextInt(s.measures.size); val p = r.nextInt(s.parts.size); val st = r.nextInt(s.parts[p].staves.size); val v = r.nextInt(4)
         val all = s.locate().toList()
         fun ids(): Set<Long> { if (all.isEmpty()) return emptySet(); val i = r.nextInt(all.size); return all.subList(i, minOf(all.size, i + r.nextInt(1, 6))).map { it.second.id }.toSet() }
         fun one() = if (all.isEmpty()) 0L else all.random(r).second.id
         fun loc() = Loc(p, st, m, v, 0).let { it.copy(index = r.nextInt(s.voice(it).size + 1)) }
         val time = listOf(TimeSig(4, 4), TimeSig(3, 4), TimeSig(6, 8), TimeSig(2, 2), TimeSig(5, 8), TimeSig(3, 8), TimeSig(12, 8), TimeSig(1, 32)).random(r)
         val clef = Clef(listOf(Sign.G, Sign.F, Sign.C).random(r), r.nextInt(1, 6), 0); val on = r.nextBoolean(); val tick = r.nextInt(8) * TPQ / 2
-        return when (r.nextInt(34)) {
+        return when (r.nextInt(37)) {
             in 0..7 -> loc().let { l -> val e = Event(id(), r.duration(), if (r.nextInt(5) == 0) emptyList() else List(r.nextInt(1, 4)) { Note(r.pitch()) }.distinctBy { it.pitch.diatonic }.sortedBy { it.pitch }); "insert $l $e" to { ed.insert(s, l, e) } }
             8 -> ids().let { "delete $it" to { ed.delete(s, it) } }
             9 -> one().let { i -> val d = r.duration(); "duration $i $d" to { ed.setDuration(s, i, d.base, d.dots) } }
@@ -58,6 +58,9 @@ class FuzzTest {
             30 -> { val j = Jump.entries.random(r); "jump $m $j" to { ed.editMeasure(s, m) { it.copy(jump = j.takeIf { on }, segno = r.nextInt(4) == 0, coda = r.nextInt(4) == 0, toCoda = r.nextInt(4) == 0, fine = r.nextInt(4) == 0) } } }
             31 -> "concert" to { s.inConcert(!s.concert) }
             32 -> { val l = Engraver(s).layout(); val g = l.pages.flatMap { it.prims }.mapNotNull { it.mark }.distinct(); val k = List(r.nextInt(1, 4)) { g.randomOrNull(r) }.filterNotNull(); "erase $k" to { ed.erase(s, k) } }
+            33 -> { val n = r.nextInt(1, 4); ids().let { "tremolo $it $n" to { ed.toggleTremolo(s, it, n) } } }
+            34 -> "rehearsal $m" to { ed.toggleRehearsal(s, m) }
+            35 -> "swing $m $on" to { ed.editMeasure(s, m) { it.copy(swing = on) } }
             else -> if (s.parts.size < 4) "part" to { ed.addPart(s, Instrument.all.random(r).id) } else "none" to { s }
         }
     }
@@ -82,7 +85,7 @@ class FuzzTest {
     }
 
     /** Nota, compasso e instante de tudo que não é pausa. */
-    private fun sounds(s: Score) = s.locate().filter { !it.second.isRest }.map { (l, e) -> listOf(l.part, l.staff, l.measure, s.voice(l).take(l.index).sumOf { it.ticks }, e.dur.base, e.dur.dots, e.notes.map { s.sounding(s.parts[l.part], it.pitch) }.toSet()) }.toSet()
+    private fun sounds(s: Score) = s.locate().filter { !it.second.isRest }.map { (l, e) -> listOf(l.part, l.staff, l.measure, l.voice, e.tremolo, s.voice(l).take(l.index).sumOf { it.ticks }, e.dur.base, e.dur.dots, e.notes.map { s.sounding(s.parts[l.part], it.pitch) }.toSet()) }.toSet()
 
     /** Junta as falhas de todas as sementes, para uma não esconder as outras. */
     private fun each(n: Int, f: (Int) -> Unit) { val bad = (0 until n).mapNotNull { seed -> try { f(seed); null } catch (e: Throwable) { "semente $seed: $e " + e.let { it.cause ?: it }.stackTrace.filter { "pautas" in it.className }.take(4) } }; assertTrue(bad.isEmpty(), "${bad.size} falhas\n" + bad.take(8).joinToString("\n")) }

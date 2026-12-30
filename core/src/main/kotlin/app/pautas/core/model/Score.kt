@@ -108,6 +108,8 @@ data class Event(
     val graces: List<Pitch> = emptyList(),
     /** Uma sílaba por estrofe. "-" no fim: a palavra continua na próxima; "_": a sílaba anterior se prolonga até aqui. */
     val lyrics: List<String> = emptyList(),
+    /** Traços de trêmulo na haste: a nota se repete em colcheias, semicolcheias ou fusas. */
+    val tremolo: Int = 0,
 ) {
     val isRest get() = notes.isEmpty()
     val ticks get() = dur.ticks
@@ -201,6 +203,10 @@ data class Measure(
     val jump: Jump? = null,
     /** Quanto a pessoa alargou o compasso, em passos de um quarto da largura. */
     val wide: Int = 0,
+    /** Letra de ensaio no começo do compasso. */
+    val rehearsal: String? = null,
+    /** Colcheias tocadas em suingue (longa e curta) a partir daqui. */
+    val swing: Boolean? = null,
 )
 
 /** Conteúdo de um compasso em uma pauta. As vozes podem estar incompletas: o que falta soa como pausa. */
@@ -250,7 +256,10 @@ data class Part(
 
 /** Anotação livre, presa a um compasso da pauta: [xs] a partir do início do compasso, [ys] a partir da linha de cima. */
 @Serializable
-data class Drawing(val id: Long, val part: Long, val staff: Int, val measure: Int, val xs: List<Float>, val ys: List<Float>)
+data class Drawing(val id: Long, val part: Long, val staff: Int, val measure: Int, val xs: List<Float>, val ys: List<Float>, /** Uma das canetas de [Pen]. */ val pen: Pen = Pen.BLUE)
+
+@Serializable
+enum class Pen(val label: String) { BLUE("Azul"), RED("Vermelho"), MARKER("Marca-texto") }
 
 @Serializable
 data class Score(
@@ -265,12 +274,17 @@ data class Score(
     /** Partitura em som real: as alturas dos instrumentos transpositores estão guardadas como soam. */
     val concert: Boolean = false,
     val drawings: List<Drawing> = emptyList(),
+    /** Repete entre parênteses, no compasso seguinte, o acidente que deixou de valer. */
+    val courtesy: Boolean = true,
 ) {
     @Transient
     val times: List<TimeSig> = measures.runningFold(TimeSig(4, 4)) { t, m -> m.time ?: t }.drop(1)
 
     @Transient
     val keys: List<Int> = measures.runningFold(0) { k, m -> m.key ?: k }.drop(1)
+
+    @Transient
+    val swings: List<Boolean> = measures.runningFold(false) { s, m -> m.swing ?: s }.drop(1)
 
     /** Só os primeiros [n] compassos, para mostrar o começo sem gravar a obra inteira. */
     fun start(n: Int): Score = if (n >= measures.size) this else copy(measures = measures.take(n), drawings = drawings.filter { it.measure < n }, parts = parts.map { p -> p.copy(staves = p.staves.map { it.copy(bars = it.bars.take(n)) }) })

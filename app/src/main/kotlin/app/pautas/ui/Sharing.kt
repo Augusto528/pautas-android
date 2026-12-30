@@ -58,8 +58,8 @@ private suspend fun pickAll(context: Context, uris: List<Uri>, progress: (Int) -
     } to failed
 }
 
-private fun remarks(l: List<String>) = if (l.isEmpty()) "" else "\n\n" + l.take(12).joinToString("\n") { "• $it" } + if (l.size > 12) "\n• e mais ${l.size - 12}" else ""
-private fun count(n: Int, one: String, many: String) = if (n == 1) "1 $one" else "$n $many"
+internal fun remarks(l: List<String>) = if (l.isEmpty()) "" else "\n\n" + l.take(12).joinToString("\n") { "• $it" } + if (l.size > 12) "\n• e mais ${l.size - 12}" else ""
+internal fun count(n: Int, one: String, many: String) = if (n == 1) "1 $one" else "$n $many"
 private fun date(t: Long?) = t?.let { DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT).format(Date(it)) } ?: "data desconhecida"
 private fun String.shown() = ifBlank { "Sem título" }
 
@@ -91,7 +91,7 @@ fun ImportFlow(library: Library, uris: List<Uri>, folder: String, onDone: (Arriv
                     Repeat.SKIP -> continue
                     Repeat.REPLACE -> { library.replace(old!!.id, s); last = old.id; replaced++ }
                     Repeat.KEEP, null -> { val t = if (r.twin == null) s.title else shelf.free(s.title)
-                        last = library.create(s.copy(title = t), r.found.folder.ifEmpty { folder }); library.info(last)?.let(shelf::add); added++ }
+                        last = library.create(r.found, t, r.found.folder.ifEmpty { folder }); library.info(last)?.let(shelf::add); added++ }
                 }
                 notes += r.found.warnings.map { if (list.size == 1) it else "${s.title.shown()}: $it" }
             } catch (e: Exception) { if (e is CancellationException) throw e; Log.e("Pautas", "importar", e); notes += "${r.found.score.title.shown()}: ${e.message}" }

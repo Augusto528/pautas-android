@@ -4,6 +4,7 @@ import android.content.Context
 import android.os.SystemClock
 import android.util.Log
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -71,6 +72,12 @@ class EditorModel(context: Context, private val library: Library, val id: String
     var graceMode by mutableStateOf(false)
     var alter by mutableStateOf<Int?>(null)
     var voice by mutableStateOf(0)
+    var pen by mutableStateOf(Pen.BLUE)
+    /** Modo de leitura: só a folha, sem barras, virando com um toque ou com o pedal. */
+    var reading by mutableStateOf(false); private set
+    /** Vezes em que se pediu para ver os botões da leitura. */
+    var peeks by mutableIntStateOf(0)
+    fun read(on: Boolean) { clearInk(); selection = emptySet(); spot = null; reading = on }
     var only by mutableStateOf<Int?>(null); private set
     val messages = Channel<String>(Channel.CONFLATED)
 
@@ -91,7 +98,7 @@ class EditorModel(context: Context, private val library: Library, val id: String
     var chordSound by mutableStateOf(true); private set
     var loop by mutableStateOf(false); private set
 
-    fun close() { player.pause(); flush(); scope.cancel() }
+    fun close() { player.pause(); flush(); scope.cancel(); saver.launch { library.closed(id) } }
 
     // ---- edição ----
 
@@ -150,6 +157,7 @@ class EditorModel(context: Context, private val library: Library, val id: String
     fun accidental(a: Int) { if (tool == Tool.INSERT || selection.isEmpty()) alter = if (alter == a) null else a else edit { setAlter(it, selection, a) } }
     fun articulation(a: Articulation) = selected { s -> edit { toggleArticulation(it, s, a) } }
     fun dynamic(d: Dynamic?) = selected { s -> val first = score!!.locate().first { it.second.id in s }.second.id; edit { setDynamic(it, if (d == null) s else setOf(first), d) } }
+    fun tremolo(strokes: Int) = selected { s -> edit { toggleTremolo(it, s, strokes) } }
     fun tie() = selected { s -> edit { toggleTie(it, s) } }
     fun span(t: SpanType) = selected { s -> edit { toggleSpan(it, s, t) } }
     fun tuplet(actual: Int, normal: Int) = selected { s -> edit { toggleTuplet(it, s, actual, normal) } }
@@ -159,6 +167,18 @@ class EditorModel(context: Context, private val library: Library, val id: String
     fun move(steps: Int, merge: Boolean = false) = selected { s -> edit(merge) { if (abs(steps) == 7) transpose(it, s, steps / 7 * 12) else moveSteps(it, s, steps) } }
     fun delete() = selected { s -> edit { delete(it, s) } }
     fun copy() = selected { s -> clipboard = edits.copy(score!!, s) to score!!.concert; messages.trySend("Copiado") }
+    fun copyChords(at: Mark.Chord) { clipboard = edits.copyChords(score!!, at.part, at.staff, at.measure) to score!!.concert; messages.trySend("Cifras copiadas. Toque em outro compasso e escolha Colar, em Edição") }
+    fun cut() { if (selection.isNotEmpty()) { copy(); delete() } }
+
+    /** Nota anterior ou seguinte à escolhida, na mesma voz. */
+    fun step(by: Int) {
+        val s = score ?: return; val all = s.locate().toList(); val at = all.firstOrNull { it.second.id in selection }?.first
+        val line = all.filter { (l, _) -> if (at != null) l.part == at.part && l.staff == at.staff && l.voice == at.voice else spot.let { p -> p == null || l.part == p.part && l.staff == p.staff && l.measure >= p.measure } }
+        val i = line.indexOfFirst { it.second.id in selection }
+        val (l, e) = line.getOrNull(if (i < 0) 0 else i + by) ?: return
+        selection = setOf(e.id); spot = Spot(l.part, l.staff, l.measure)
+    }
+
     fun paste() {
         val (c, concert) = clipboard ?: return Unit.also { messages.trySend("Nada copiado ainda") }
         if (concert != score!!.concert) return Unit.also { messages.trySend("Copiado com o som real ${if (concert) "ligado" else "desligado"}. Copie de novo") }
@@ -265,7 +285,7 @@ class EditorModel(context: Context, private val library: Library, val id: String
         val (sys, sp) = d.layout.staffAt(p.page, ys[0]) ?: return Unit.let { messages.trySend("Não há pauta nesta página para prender a anotação"); false }
         val at = sys.measures.lastOrNull { it.x0 <= xs[0] } ?: sys.measures[0]
         fun r(v: Float) = (v * 50).roundToInt() / 50f
-        return edit { draw(it, sp.part, sp.staff, at.index, xs.map { x -> r(x - at.x0) }, ys.map { y -> r(y - sp.y) }) }
+        return edit { draw(it, sp.part, sp.staff, at.index, xs.map { x -> r(x - at.x0) }, ys.map { y -> r(y - sp.y) }, pen) }
     }
 
     // ---- tinta ----
@@ -276,7 +296,7 @@ class EditorModel(context: Context, private val library: Library, val id: String
     var penDown = false; private set
     private var inkJob: Job? = null
     private val hand = HandStore(File(context.filesDir, "letra"))
-    private val interpreter by lazy { hand.current().let { (net, hand) -> InkInterpreter(edits, newId, net, hand) } }
+    private val interpreter by lazy { hand.current().let { (net, hand) -> InkInterpreter(edits, newId, net, hand, this.hand.chords()) } }
 
     /** Última vez que a caneta se mexeu perto da tela sem encostar; 0 se foi embora. */
     private var hoverAt = 0L
@@ -396,8 +416,10 @@ class EditorModel(context: Context, private val library: Library, val id: String
 
     // No fim da classe: a abertura pode correr na hora, e aí todos os campos acima já precisam existir.
     init {
+        library.open(id)        // antes de ler: daqui em diante a sincronização não troca esta partitura
         scope.launch {
             try {
+                awaitSaves()
                 val s = withContext(Dispatchers.IO) { library.load(id) }
                 ids.set(Library.maxId(s)); score = s; layouts.send(s)
             } catch (e: Exception) { failed = e.message ?: "Não foi possível abrir a partitura" }

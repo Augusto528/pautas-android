@@ -19,7 +19,9 @@ import androidx.ink.brush.Brush
 import androidx.ink.brush.StockBrushes
 import androidx.input.motionprediction.MotionEventPredictor
 import app.pautas.core.layout.Page
+import app.pautas.core.layout.SystemPos
 import app.pautas.core.model.Mark
+import app.pautas.core.model.Pen
 import app.pautas.core.recognition.Stroke
 import kotlin.math.abs
 import kotlin.math.floor
@@ -55,16 +57,37 @@ class ScoreView(context: Context, private val model: EditorModel) : FrameLayout(
     private val predictor = try { MotionEventPredictor.newInstance(this) } catch (_: UnsupportedOperationException) { null }
     private val brush = Brush.createWithColorIntArgb(StockBrushes.pressurePen(), INK, 2.6f * density, .1f)
 
-    private val noteBrush = Brush.createWithColorIntArgb(StockBrushes.marker(), PagePainter.NOTE, 2.2f * density, .1f)
+    private fun noteBrush(p: Pen) = Brush.createWithColorIntArgb(if (p == Pen.MARKER) StockBrushes.highlighter() else StockBrushes.marker(), PagePainter.color(p), if (p == Pen.MARKER) PagePainter.width(p) * scale else 2.2f * density, .1f)
+    /** Cor em volta da folha. */
+    var desk = 0xFFDEE4EC.toInt()
     /** Anotações já soltas, enquanto a nova gravação da página não chega. */
-    private val drying = ArrayList<PageStroke>()
+    private val drying = ArrayList<Pair<PageStroke, Pen>>()
 
     init { setWillNotDraw(false); isFocusable = true; contentDescription = "Partitura" }
 
     /** Chamado pela tela quando o estado observado muda. */
     fun update(d: Doc?) {
         if (d !== doc) { doc = d; pictures.clear(); if (d?.score === model.score) drying.clear(); if (scale == 0f) fit() else clamp(); if (model.grew && d?.score === model.score) { model.grew = false; showEnd() } }
+        if (reading != model.reading) { reading = model.reading; keepScreenOn = reading; val s = top(); fit(); go(s) }
         invalidate()
+    }
+
+    // ---------------------------------------------------------------- leitura
+
+    private var reading = false
+    /** Onde a tela deve começar para mostrar o sistema [s]; o primeiro da página traz junto o título e a margem. */
+    private fun start(s: SystemPos) = s.page * stride + if (doc!!.layout.systems.first { it.page == s.page } === s) -GAP / 2 else s.top - 2
+    private fun top(): SystemPos? = doc?.layout?.systems?.let { l -> l.firstOrNull { it.page * stride + it.bottom > -ty / scale } ?: l.lastOrNull() }
+    private fun go(s: SystemPos?) { if (s != null) { ty = -start(s) * scale; clamp() }; invalidate() }
+
+    /** Vira para a frente ou para trás: a página, se ela cabe inteira; senão, até o primeiro sistema que ainda não apareceu por completo. */
+    fun turn(by: Int) {
+        val l = doc?.layout?.systems?.ifEmpty { null } ?: return; scroller.forceFinished(true); val high = height / scale
+        if (page0!!.h <= high) { val p = floor(-ty / scale / stride + .5f).toInt() + by; return go(l.firstOrNull { it.page == p } ?: return) }
+        val y = -ty / scale
+        if (by > 0) go(l.firstOrNull { start(it) > y + .1f && it.page * stride + it.bottom > y + high } ?: return)
+        else { val now = l.firstOrNull { it.page * stride + it.top > y - .1f } ?: l.last(); val before = l.takeWhile { it !== now }.ifEmpty { return go(l[0]) }
+            val end = before.last().let { it.page * stride + it.bottom }; go(before.firstOrNull { end - start(it) <= high } ?: before.last()) }
     }
 
     // ---------------------------------------------------------------- coordenadas
@@ -78,7 +101,7 @@ class ScoreView(context: Context, private val model: EditorModel) : FrameLayout(
         scale = width / (p.w + 2 * GAP); tx = GAP * scale; ty = GAP * scale
     }
 
-    override fun onSizeChanged(w: Int, h: Int, ow: Int, oh: Int) { super.onSizeChanged(w, h, ow, oh); if (scale == 0f) fit() else clamp() }
+    override fun onSizeChanged(w: Int, h: Int, ow: Int, oh: Int) { super.onSizeChanged(w, h, ow, oh); val s = if (reading) top() else null; if (scale == 0f || reading) fit() else clamp(); go(s) }
 
     private fun clamp() {
         val p = page0 ?: return
@@ -97,7 +120,7 @@ class ScoreView(context: Context, private val model: EditorModel) : FrameLayout(
 
     override fun onDraw(c: Canvas) {
         c.clipRect(0, 0, width, height)     // o Compose não recorta a View: sem isto a página cobre as barras
-        c.drawColor(DESK)
+        c.drawColor(desk)
         val d = doc ?: return
         if (scale == 0f) return
         val head = if (model.playing) model.playhead() else null
@@ -118,9 +141,9 @@ class ScoreView(context: Context, private val model: EditorModel) : FrameLayout(
             }
             if (erased.isNotEmpty()) painter.draw(c, p.prims.filter { it.mark in erased }, REJECT)     // o que vai sair ao levantar a borracha
             for (s in model.pending) if (s.page == i) drawInk(c, s.stroke, INK)
-            for (s in drying) if (s.page == i) drawInk(c, s.stroke, PagePainter.NOTE)
+            for ((s, p) in drying) if (s.page == i) drawInk(c, s.stroke, PagePainter.color(p), if (p == Pen.MARKER) PagePainter.width(p) else 0f)
             for (s in model.rejected) if (s.page == i) drawInk(c, s.stroke, REJECT)
-            plus(i)?.let { (x, y) -> drawPlus(c, x, y) }
+            if (!reading) plus(i)?.let { (x, y) -> drawPlus(c, x, y) }
             overlay(c, i)
             head?.let { drawHead(c, d, i, it) }
             c.restore()
@@ -153,8 +176,8 @@ class ScoreView(context: Context, private val model: EditorModel) : FrameLayout(
 
     private fun showEnd() { val s = doc!!.layout.systems.last(); val b = (s.page * stride + s.bottom + 3) * scale + ty; if (b > height) { ty -= b - height; clamp() } }
 
-    private fun drawInk(c: Canvas, s: Stroke, color: Int) {
-        inkPaint.color = color; inkPaint.strokeWidth = 2.2f * density / scale
+    private fun drawInk(c: Canvas, s: Stroke, color: Int, wide: Float = 0f) {
+        inkPaint.color = color; inkPaint.strokeWidth = if (wide > 0) wide else 2.2f * density / scale
         path.rewind(); path.moveTo(s.xs[0], s.ys[0])
         if (s.xs.size == 1) path.lineTo(s.xs[0] + .01f, s.ys[0])
         for (i in 1 until s.xs.size) path.lineTo(s.xs[i], s.ys[i])
@@ -228,9 +251,9 @@ class ScoreView(context: Context, private val model: EditorModel) : FrameLayout(
             scroller.fling(tx.toInt(), ty.toInt(), vx.toInt(), vy.toInt(), min(g, (width - p.w * scale).toInt() - g), max(g, 0), (height - stride * scale * doc!!.layout.pages.size).toInt() - g, g)
             postInvalidateOnAnimation(); return true
         }
-        override fun onLongPress(e: MotionEvent) { grow(Pt(e.x, e.y), true) }
-        override fun onSingleTapUp(e: MotionEvent): Boolean { if (!grow(Pt(e.x, e.y), false)) tapped(Pt(e.x, e.y), model.tool) else performClick(); return true }
-        override fun onDoubleTap(e: MotionEvent): Boolean { Pt(e.x, e.y).let { if (model.tool != Tool.INSERT) model.selectMeasure(it.page, it.x, it.y) }; return true }
+        override fun onLongPress(e: MotionEvent) { if (!reading) grow(Pt(e.x, e.y), true) }
+        override fun onSingleTapUp(e: MotionEvent): Boolean { if (reading) { performClick(); if (e.y < height * .12f) model.peeks++ else turn(if (e.x < width * .3f) -1 else 1); return true }; if (!grow(Pt(e.x, e.y), false)) tapped(Pt(e.x, e.y), model.tool) else performClick(); return true }
+        override fun onDoubleTap(e: MotionEvent): Boolean { if (reading) return onSingleTapUp(e); Pt(e.x, e.y).let { if (model.tool != Tool.INSERT) model.selectMeasure(it.page, it.x, it.y) }; return true }
     })
 
     override fun computeScroll() { if (scroller.computeScrollOffset()) { tx = scroller.currX.toFloat(); ty = scroller.currY.toFloat(); clamp(); postInvalidateOnAnimation() } }
@@ -254,7 +277,7 @@ class ScoreView(context: Context, private val model: EditorModel) : FrameLayout(
         predictor?.record(e)
         val act = e.actionMasked; val i = e.actionIndex
         touching = act != MotionEvent.ACTION_UP && act != MotionEvent.ACTION_CANCEL
-        if (act == MotionEvent.ACTION_DOWN || act == MotionEvent.ACTION_POINTER_DOWN) {
+        if (!reading && (act == MotionEvent.ACTION_DOWN || act == MotionEvent.ACTION_POINTER_DOWN)) {
             if (penId < 0 && isPen(e, i)) { stopFingers(e); return penDown(e, i) }
             if (penId < 0 && model.fingerWrites && act == MotionEvent.ACTION_DOWN) return penDown(e, i)
             // segundo dedo enquanto o primeiro escrevia: vira zoom
@@ -297,7 +320,7 @@ class ScoreView(context: Context, private val model: EditorModel) : FrameLayout(
                 requestUnbufferedDispatch(e)
                 xs.clear(); ys.clear(); xs += p.x; ys += p.y
                 if (mode == Tool.PEN) model.penStart()
-                stroke = wet?.startStroke(e, penId, if (mode == Tool.PEN) brush else noteBrush)
+                stroke = wet?.startStroke(e, penId, if (mode == Tool.PEN) brush else noteBrush(model.pen))
             }
             Tool.SELECT -> dragging = model.hit(p.page, p.x, p.y)
             Tool.ERASER -> erase(p)
@@ -352,7 +375,7 @@ class ScoreView(context: Context, private val model: EditorModel) : FrameLayout(
                 add(e.getX(i), e.getY(i))
                 stroke?.let { wet?.finishStroke(e, penId, it) }
                 val s = PageStroke(a.page, Stroke(xs.toFloatArray(), ys.toFloatArray()))
-                if (model.annotate(s)) drying += s
+                if (model.annotate(s)) drying += s to model.pen
             }
             Tool.SELECT -> if (tap && moved == 0) model.tap(p.page, p.x, p.y) else if (dragging == null) model.selectRect(a.page, min(a.x, p.x), min(a.y, p.y), max(a.x, p.x), max(a.y, p.y))
             Tool.ERASER -> { if (tap && erased.isEmpty()) erase(p, .9f); eraseMarks() }
@@ -383,7 +406,6 @@ class ScoreView(context: Context, private val model: EditorModel) : FrameLayout(
         @VisibleForTesting var wetInk = true
 
         private const val GAP = 2f
-        private const val DESK = 0xFFDEE4EC.toInt()
         private const val ACCENT = 0xFF2140C8.toInt()
         private const val INK = 0xFF10131F.toInt()
         private const val REJECT = 0xFFD3302B.toInt()

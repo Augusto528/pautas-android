@@ -1,8 +1,10 @@
 package app.pautas.core.layout
 
+import app.pautas.core.model.Dynamic
 import app.pautas.core.model.Clef
 import app.pautas.core.model.Loc
 import app.pautas.core.model.Mark
+import app.pautas.core.model.Pen
 import app.pautas.core.model.Sign
 import kotlin.math.hypot
 import kotlin.math.max
@@ -45,7 +47,7 @@ class Curve(val x1: Float, var y1: Float, val x2: Float, var y2: Float, val bow:
 }
 
 /** Traço livre de uma anotação. */
-class Ink(val xs: FloatArray, val ys: FloatArray) : Prim(0) {
+class Ink(val xs: FloatArray, val ys: FloatArray, val pen: Pen = Pen.BLUE) : Prim(0) {
     override fun shift(dy: Float) { for (i in ys.indices) ys[i] += dy }
     override val top get() = ys.min()
     override val bottom get() = ys.max()
@@ -120,6 +122,10 @@ class Layout(val pages: List<Page>, val systems: List<SystemPos>, val events: Ma
 }
 
 object Smufl {
+    fun dynamic(d: Dynamic) = when (d) {
+        Dynamic.PPP -> 0xE52A; Dynamic.PP -> 0xE52B; Dynamic.P -> 0xE520; Dynamic.MP -> 0xE52C; Dynamic.MF -> 0xE52D; Dynamic.F -> 0xE522
+        Dynamic.FF -> 0xE52F; Dynamic.FFF -> 0xE530; Dynamic.SF -> 0xE536; Dynamic.SFZ -> 0xE539; Dynamic.FP -> 0xE534
+    }
     const val REST_WHOLE = 0xE4E3
     const val DOT = 0xE1E7
     const val HEAD_WHOLE = 0xE0A2

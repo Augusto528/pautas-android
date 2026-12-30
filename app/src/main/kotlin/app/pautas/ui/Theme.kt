@@ -3,6 +3,7 @@ package app.pautas.ui
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.height
@@ -14,6 +15,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
@@ -48,13 +50,24 @@ import app.pautas.R
  * Lápis de regente, azul numa ponta e vermelho na outra, sobre papel branco. Azul: a marca, o que está ativo ou escolhido.
  * Vermelho: só o que vai sair ou pede atenção.
  */
-private val colors = lightColorScheme(
+val BRAND = Color(0xFF2140C8)
+private val light = lightColorScheme(
     primary = Color(0xFF2140C8), onPrimary = Color.White, primaryContainer = Color(0xFFDCE3FF), onPrimaryContainer = Color(0xFF12267F),
     secondary = Color(0xFF2140C8), onSecondary = Color.White, secondaryContainer = Color(0xFFDCE3FF), onSecondaryContainer = Color(0xFF12267F),
     tertiary = Color(0xFFD3302B), onTertiary = Color.White, error = Color(0xFFC4261F), onError = Color.White,
     background = Color(0xFFDEE4EC), onBackground = Color(0xFF141A2E), surface = Color.White, onSurface = Color(0xFF141A2E),
     surfaceVariant = Color(0xFFE9EDF4), onSurfaceVariant = Color(0xFF525C73), surfaceContainerLowest = Color.White, surfaceContainerLow = Color.White, surfaceContainer = Color.White,
     surfaceContainerHigh = Color.White, surfaceContainerHighest = Color(0xFFE3E8F1), outline = Color(0xFF79839A), outlineVariant = Color(0xFFCBD3E0),
+)
+
+/** À noite escurecem só as barras e o fundo; a folha continua branca. */
+private val dark = darkColorScheme(
+    primary = Color(0xFFAFC0FF), onPrimary = Color(0xFF0B1B66), primaryContainer = Color(0xFF263A96), onPrimaryContainer = Color(0xFFDCE3FF),
+    secondary = Color(0xFFAFC0FF), onSecondary = Color(0xFF0B1B66), secondaryContainer = Color(0xFF263A96), onSecondaryContainer = Color(0xFFDCE3FF),
+    tertiary = Color(0xFFFFB4AB), onTertiary = Color(0xFF690005), error = Color(0xFFFFB4AB), onError = Color(0xFF690005),
+    background = Color(0xFF0E1119), onBackground = Color(0xFFE6E9F2), surface = Color(0xFF1A1F2B), onSurface = Color(0xFFE6E9F2),
+    surfaceVariant = Color(0xFF262C3A), onSurfaceVariant = Color(0xFFA9B2C6), surfaceContainerLowest = Color(0xFF141822), surfaceContainerLow = Color(0xFF1A1F2B), surfaceContainer = Color(0xFF1F2532),
+    surfaceContainerHigh = Color(0xFF232A38), surfaceContainerHighest = Color(0xFF2C3445), outline = Color(0xFF7C879F), outlineVariant = Color(0xFF363E50),
 )
 
 /** Besley: a clarendon das capas de partitura impressa. Instrument Sans: todo o resto. */
@@ -69,7 +82,10 @@ private val type = Typography().run {
 }
 private val shapes = Shapes(extraSmall = RoundedCornerShape(8.dp), small = RoundedCornerShape(8.dp), medium = RoundedCornerShape(10.dp), large = RoundedCornerShape(14.dp), extraLarge = RoundedCornerShape(20.dp))
 
-@Composable fun PautasTheme(content: @Composable () -> Unit) = MaterialTheme(colors, shapes = shapes, typography = type, content = content)
+@Composable fun PautasTheme(night: Boolean = isSystemInDarkTheme(), content: @Composable () -> Unit) = MaterialTheme(if (night) dark else light, shapes = shapes, typography = type, content = content)
+
+/** O que fica escrito sobre a folha branca, seja qual for o tema. */
+@Composable fun OnPaper(content: @Composable () -> Unit) = PautasTheme(false) { androidx.compose.runtime.CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onSurface, content = content) }
 
 /** Ícones (Material Symbols, Apache 2.0, e alguns próprios). */
 object Icons {
@@ -97,6 +113,12 @@ object Icons {
     val Import = icon("M19,9h-4V3H9v6H5l7,7 7,-7zM11,11V5h2v6h1.2L12,13.2 9.8,11H11zM5,18v2h14v-2H5z")
     val Share = icon("M18,16.08c-0.76,0 -1.44,0.3 -1.96,0.77L8.91,12.7c0.05,-0.23 0.09,-0.46 0.09,-0.7s-0.04,-0.47 -0.09,-0.7l7.05,-4.11c0.54,0.5 1.25,0.81 2.04,0.81 1.66,0 3,-1.34 3,-3s-1.34,-3 -3,-3 -3,1.34 -3,3c0,0.24 0.04,0.47 0.09,0.7L8.04,9.81C7.5,9.31 6.79,9 6,9c-1.66,0 -3,1.34 -3,3s1.34,3 3,3c0.79,0 1.5,-0.31 2.04,-0.81l7.12,4.16c-0.05,0.21 -0.08,0.43 -0.08,0.65 0,1.61 1.31,2.92 2.92,2.92s2.92,-1.31 2.92,-2.92 -1.31,-2.92 -2.92,-2.92z")
     val Refresh = icon("M17.65,6.35C16.2,4.9 14.21,4 12,4c-4.42,0 -7.99,3.58 -7.99,8s3.57,8 7.99,8c3.73,0 6.84,-2.55 7.73,-6h-2.08c-0.82,2.33 -3.04,4 -5.65,4 -3.31,0 -6,-2.69 -6,-6s2.69,-6 6,-6c1.66,0 3.14,0.69 4.22,1.78L13,11h7V4l-2.35,2.35z")
+    val Slur = icon("M2,16C5,6.5 19,6.5 22,16C18.5,9 5.5,9 2,16z")
+    val Letters = icon("M5,4v3h5.5v12h3V7H19V4z")
+    val Cut = icon("M9.64,7.64c0.23,-0.5 0.36,-1.05 0.36,-1.64 0,-2.21 -1.79,-4 -4,-4S2,3.79 2,6s1.79,4 4,4c0.59,0 1.14,-0.13 1.64,-0.36L10,12l-2.36,2.36C7.14,14.13 6.59,14 6,14c-2.21,0 -4,1.79 -4,4s1.79,4 4,4 4,-1.79 4,-4c0,-0.59 -0.13,-1.14 -0.36,-1.64L12,14l7,7h3v-1L9.64,7.64zM6,8c-1.1,0 -2,-0.89 -2,-2s0.9,-2 2,-2 2,0.89 2,2 -0.9,2 -2,2zM6,20c-1.1,0 -2,-0.89 -2,-2s0.9,-2 2,-2 2,0.89 2,2 -0.9,2 -2,2zM19,3l-6,6 2,2 7,-7V3z")
+    val Close = icon("M19,6.41L17.59,5 12,10.59 6.41,5 5,6.41 10.59,12 5,17.59 6.41,19 12,13.41 17.59,19 19,17.59 13.41,12z")
+    val Read = icon("M12,6.5C10.2,5.2 7.6,4.5 5,4.5c-1.4,0 -2.8,0.2 -4,0.7v14.3c1.2,-0.5 2.6,-0.7 4,-0.7 2.6,0 5.2,0.7 7,2 1.8,-1.3 4.4,-2 7,-2 1.4,0 2.8,0.2 4,0.7V5.2c-1.2,-0.5 -2.6,-0.7 -4,-0.7 -2.6,0 -5.2,0.7 -7,2zM21,17c-0.7,-0.1 -1.3,-0.2 -2,-0.2 -2.1,0 -4.2,0.5 -6,1.4V8.2c1.6,-1.1 3.8,-1.7 6,-1.7 0.7,0 1.3,0.1 2,0.2z")
+    val Sync = icon("M12,4V1L8,5l4,4V6c3.31,0 6,2.69 6,6 0,1.01 -0.25,1.97 -0.7,2.8l1.46,1.46C19.54,15.03 20,13.57 20,12c0,-4.42 -3.58,-8 -8,-8zM12,18c-3.31,0 -6,-2.69 -6,-6 0,-1.01 0.25,-1.97 0.7,-2.8L5.24,7.74C4.46,8.97 4,10.43 4,12c0,4.42 3.58,8 8,8v3l4,-4 -4,-4v3z")
     val Up = icon("M7.41,15.41L12,10.83l4.59,4.58L18,14l-6,-6 -6,6z")
     val Down = icon("M7.41,8.59L12,13.17l4.59,-4.58L18,10l-6,6 -6,-6z")
 }
@@ -119,14 +141,14 @@ fun glyph(vararg cp: Int) = cp.joinToString("") { String(Character.toChars(it)) 
 
 /** Botão da paleta: glifo musical, ícone ou texto curto; [name] aparece ao lado do ícone. */
 @Composable
-fun PaletteButton(label: String, on: Boolean = false, enabled: Boolean = true, glyph: String? = null, icon: ImageVector? = null, text: String? = null, space: Float = 6f, width: Dp = 48.dp, name: String? = null, onClick: () -> Unit) {
+fun PaletteButton(label: String, on: Boolean = false, enabled: Boolean = true, glyph: String? = null, icon: ImageVector? = null, text: String? = null, space: Float = 6f, width: Dp = 48.dp, name: String? = null, tint: Color? = null, onClick: () -> Unit) {
     Row(
         Modifier.height(48.dp).widthIn(min = width).clip(RoundedCornerShape(12.dp)).background(if (on) MaterialTheme.colorScheme.primary else Color.Transparent)
             .clickable(enabled, role = Role.Button, onClick = onClick).semantics { contentDescription = label; selected = on }.alpha(if (enabled) 1f else .35f).then(if (name != null) Modifier.padding(start = 12.dp, end = 16.dp) else Modifier),
         Arrangement.Center, Alignment.CenterVertically,
     ) {
         androidx.compose.runtime.CompositionLocalProvider(LocalContentColor provides if (on) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface) {
-            when {
+            if (tint != null) androidx.compose.foundation.layout.Box(Modifier.size(20.dp).clip(RoundedCornerShape(10.dp)).background(tint)) else when {
                 glyph != null -> MusicGlyph(glyph, Modifier.size(if (name != null) 24.dp else width, 44.dp), space)
                 icon != null -> Icon(icon, null)
                 else -> Text(text ?: label, style = MaterialTheme.typography.labelLarge)

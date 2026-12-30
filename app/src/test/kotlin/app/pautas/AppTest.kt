@@ -45,12 +45,16 @@ class AppTest {
     private val library get() = Library(File(rule.activity.filesDir, "scores"))
     private fun saved() = library.list().single().let { library.load(it.id) }
 
+    private fun roots() = Class.forName("android.view.WindowManagerGlobal").let { g -> val i = g.getMethod("getInstance").invoke(null); g.getDeclaredField("mViews").apply { isAccessible = true }.get(i) as List<*> }.filterIsInstance<View>().filter { it.isShown && it.width > 0 }
+    /** Fecha o menu aberto. */
+    private fun dismiss() { rule.waitForIdle(); rule.runOnUiThread { for (a in 0..1) roots().last().dispatchKeyEvent(android.view.KeyEvent(a, android.view.KeyEvent.KEYCODE_BACK)) }; rule.waitForIdle() }
+
     private fun shot(name: String) {
         rule.waitForIdle()
         val v = rule.activity.window.decorView
         val b = Bitmap.createBitmap(v.width, v.height, Bitmap.Config.ARGB_8888); val c = Canvas(b)
         // janelas e menus são outras raízes: por cima da principal, escurecida, no lugar delas
-        val roots = Class.forName("android.view.WindowManagerGlobal").let { g -> val i = g.getMethod("getInstance").invoke(null); g.getDeclaredField("mViews").apply { isAccessible = true }.get(i) as List<*> }.filterIsInstance<View>().filter { it.isShown && it.width > 0 }
+        val roots = roots()
         for (r in roots) {
             val p = r.layoutParams as android.view.WindowManager.LayoutParams; val at = IntArray(2); r.getLocationOnScreen(at)
             if (p.flags and android.view.WindowManager.LayoutParams.FLAG_DIM_BEHIND != 0) c.drawColor(0x66000000)
@@ -138,11 +142,11 @@ class AppTest {
         fun pos() = Engraver(saved()).layout().events.getValue(first().id)
         rule.onNodeWithContentDescription("Selecionar").performClick(); rule.waitForIdle()
         stylus(view, pos().let { at(it.x + .6f, it.heads[0].y) }); rule.waitForIdle()
-        rule.onNodeWithText("Letra").performClick(); rule.onNode(hasSetTextAction()).performTextInput("Lá-ri um dois"); shot("5-letra")
+        rule.onNodeWithText("Texto").performClick(); rule.onNodeWithText("Letra da música").performClick(); rule.onNode(hasSetTextAction()).performTextInput("Lá-ri um dois"); shot("5-letra")
         rule.onNodeWithText("Salvar").performClick(); rule.onNodeWithText("Faltam notas para 1 sílaba(s) no fim da letra").assertExists()
         rule.onNode(hasSetTextAction()).performTextReplacement("Lá-ri rá"); rule.onNodeWithText("Salvar").performClick()
         until(20000) { saved().bar(0, 0, 0).voices[0].map { it.lyrics } == listOf(listOf("Lá-"), listOf("ri"), listOf("rá")) }
-        rule.onNodeWithContentDescription("Oitavas").performClick(); rule.onNodeWithText("Linha 8va: soa uma oitava acima").performClick()
+        rule.onNodeWithText("Expressão").performClick(); rule.onNodeWithContentDescription("Linha 8va: soa uma oitava acima").performClick()
         until(20000) { first().notes.single().pitch.midi == 79 }
         rule.onNodeWithContentDescription("Inserir notas").performClick(); rule.onNodeWithContentDescription("Apoggiatura").performClick(); rule.waitForIdle()
         stylus(view, pos().let { at(it.x - .5f, it.heads[0].y - .5f) })
@@ -194,7 +198,7 @@ class AppTest {
         val e = Engraver(s).layout().events.getValue(s.bar(0, 0, 0).voices[0][2].id)
         rule.onNodeWithContentDescription("Selecionar").performClick(); rule.waitForIdle()
         (view.width / 124f).let { k -> val at = (e.x + 2.6f) * k to (e.heads[0].y + 2) * k; stylus(view, listOf(at, at)) }; shot("d-editor")
-        rule.onNodeWithContentDescription("Articulações").performClick(); shot("e-menu"); rule.onNodeWithText("Acento").performClick()
+        rule.onNodeWithText("Expressão").performClick(); shot("e-menu"); rule.onNodeWithContentDescription("Acento").performClick(); rule.onNodeWithText("Edição").performClick(); shot("e-edicao"); dismiss()
         rule.onNodeWithContentDescription("Inserir notas").performClick(); shot("f-inserir")
     }
 
@@ -225,14 +229,14 @@ class AppTest {
         rule.onNodeWithContentDescription("Selecionar").performClick(); rule.waitForIdle(); until(5000) { true }
         Engraver(now()).layout().events.getValue(voice()[0].id).let { e -> (view.width / 124f).let { k -> val at = (e.x + 2.6f) * k to (e.heads[0].y + 2) * k; SystemClock.sleep(400); stylus(view, listOf(at, at)) } }
         until(20000) { rule.onAllNodesWithText("Compasso 1").fetchSemanticsNodes().isNotEmpty() }; rule.onNodeWithContentDescription("Tocar o trecho selecionado").assertExists()
-        rule.onNodeWithText("Compasso 1").performClick(); rule.onNodeWithText("Fine no fim").performScrollTo().performClick()
-        rule.onNodeWithText("Nenhum").performScrollTo().performClick(); rule.onNodeWithText("D.S. al Fine, volta ao segno").performClick(); rule.onNodeWithText("Falta marcar o segno", substring = true).assertExists(); shot("k-saltos")
+        rule.onNodeWithText("Compasso 1").performClick(); rule.onNodeWithText("Letra de ensaio").performClick(); rule.onNodeWithText("Letra de ensaio: A").assertExists(); shot("k-compasso"); rule.onNodeWithText("Repetições").performClick(); rule.onNodeWithText("Fine no fim").performScrollTo().performClick()
+        rule.onNodeWithText("Nenhum").performScrollTo().performClick(); rule.onNodeWithText("D.S. al Fine, volta ao segno").performClick(); rule.onNodeWithText("Falta marcar o segno", substring = true).assertExists(); shot("k-saltos"); rule.onNodeWithText("Básico").performClick()
         rule.onNodeWithContentDescription("Alargar o compasso").performScrollTo().performClick(); rule.onNodeWithText("Largura: 25% a mais").assertExists(); shot("k-largura")
-        until(20000) { now().measures[0].let { it.fine && it.jump == Jump.DS_FINE && it.wide == 1 } }; rule.onNodeWithText("Fechar").performClick()
+        until(20000) { now().measures[0].let { it.fine && it.jump == Jump.DS_FINE && it.wide == 1 && it.rehearsal == "A" } }; rule.onNodeWithText("Fechar").performClick()
         // várias cifras no mesmo compasso, sem sair da tela
-        rule.onNodeWithText("Cifra").performClick(); for (c in listOf("Am", "D7", "G")) { rule.onNode(hasSetTextAction()).performTextReplacement(c); rule.onNodeWithText("Salvar e pôr outra neste compasso").performScrollTo().performClick(); rule.waitForIdle() }
+        rule.onNodeWithText("Texto").performClick(); rule.onNodeWithText("Cifra").performClick(); for (c in listOf("Am", "D7", "G")) { rule.onNode(hasSetTextAction()).performTextReplacement(c); rule.onNodeWithText("Salvar e pôr outra neste compasso").performScrollTo().performClick(); rule.waitForIdle() }
         rule.onNode(hasSetTextAction()).performTextReplacement("Em"); shot("k-cifras"); rule.onNodeWithText("Salvar").performClick(); until(20000) { now().bar(0, 0, 0).chords.size == 4 }; shot("k-quatro-cifras")
-        rule.onNodeWithContentDescription("Opções de reprodução").performClick(); rule.onNodeWithText("Contar um compasso antes").performClick(); shot("l-reproducao"); rule.onNodeWithText("100% do andamento").performClick()
+        rule.onNodeWithContentDescription("Opções de reprodução").performClick(); rule.onNodeWithText("Contar um compasso antes").performClick(); repeat(3) { rule.onNodeWithContentDescription("Mais devagar").performClick() }; rule.onNodeWithText("Andamento: 85%").assertExists(); shot("l-reproducao"); dismiss(); rule.onNodeWithText("85%").assertExists()
 
         rule.onNodeWithContentDescription("Compartilhar").performClick(); shot("m-compartilhar"); rule.onAllNodesWithText("Compartilhar")[1].performClick()
         var sent: android.content.Intent? = null; until(30000) { sent = shadowOf(rule.activity).nextStartedActivity ?: sent; sent != null }
@@ -249,7 +253,7 @@ class AppTest {
         rule.runOnUiThread { rule.activity.onNewIntent(android.content.Intent(android.content.Intent.ACTION_SEND).putExtra(android.content.Intent.EXTRA_STREAM, android.net.Uri.fromFile(zip))) }
         until(30000) { rule.onAllNodesWithText("2 partituras repetidas").fetchSemanticsNodes().isNotEmpty() }; rule.onAllNodesWithText("Manter as duas")[0].performClick(); shot("o-repetidas"); last("Importar")
         until(30000) { rule.onAllNodesWithText("2 partituras importadas.").fetchSemanticsNodes().isNotEmpty() }; assertEquals(setOf("Ensaio", "Ensaio (2)", "Ensaio (3)", "Ensaio (4)"), library.list().map { it.title }.toSet())
-        rule.onNodeWithText("Entendi").performClick(); rule.onNodeWithText("Levar tudo para outro aparelho").assertExists(); shot("p-biblioteca")
+        rule.onNodeWithText("Entendi").performClick(); rule.onNodeWithText("Enviar ou copiar").performClick(); rule.onNodeWithText("Guardar um backup completo").assertExists(); shot("p-enviar-ou-copiar")
     }
 
     /** Pasta com muitas partituras: enviar, trocar o que mudou e pegar várias de uma vez. */
@@ -263,8 +267,8 @@ class AppTest {
         fun choose(vararg uris: android.net.Uri) { val i = shadowOf(rule.activity).nextStartedActivityForResult
             rule.runOnUiThread { shadowOf(rule.activity).receiveResult(i.intent, android.app.Activity.RESULT_OK, android.content.Intent().apply { clipData = android.content.ClipData.newRawUri("", uris[0]).apply { uris.drop(1).forEach { addItem(android.content.ClipData.Item(it)) } } }) } }
         fun wait(t: String) = until(30000) { rule.onAllNodesWithText(t).fetchSemanticsNodes().isNotEmpty() }
-        rule.activityRule.scenario.recreate(); wait("Enviar partituras ao Drive")
-        rule.onNodeWithText("Enviar partituras ao Drive").performClick(); rule.onNodeWithText("3 escolhidas").assertExists(); shot("q-enviar")
+        rule.activityRule.scenario.recreate(); wait("Enviar ou copiar")
+        rule.onNodeWithText("Enviar ou copiar").performClick(); rule.onNodeWithText("Enviar partituras").performClick(); rule.onNodeWithText("3 escolhidas").assertExists(); shot("q-enviar")
         rule.onNodeWithText("Enviar").performClick(); rule.waitForIdle(); choose(old, same); wait("2 partituras repetidas")
         rule.onNodeWithText("Mesma música.").assertExists(); rule.onNodeWithText("Mesmo título, música diferente.").assertExists(); shot("r-enviar-repetidas")
         rule.onAllNodesWithText("Substituir")[if (library.list().map { it.title }.let { it.indexOf("Valsa") < it.indexOf("Choro") }) 1 else 2].performClick(); rule.onNodeWithText("Enviar").performClick()
@@ -279,6 +283,55 @@ class AppTest {
         wait("1 partitura importada, 1 substituída, 1 repetida pulada.")
         assertEquals(3, library.load(valsa).bar(0, 0, 0).voices[0].count { it.notes.isNotEmpty() }); assertEquals(2, library.loadVersion(library.versions(valsa).single()).bar(0, 0, 0).voices[0].size)
         assertEquals(setOf("Valsa", "Choro", "Samba", "Baião"), library.list().map { it.title }.toSet())
+    }
+
+    /** Excluir manda para a lixeira; dela se recupera com tudo. */
+    @Test fun `lixeira`() {
+        val id = library.create(Edits(Ids()).newScore("", "", listOf("flute"), bars = 4))
+        rule.activityRule.scenario.recreate(); fun wait(t: String) = until(20000) { rule.onAllNodesWithText(t).fetchSemanticsNodes().isNotEmpty() }
+        wait("Sem título"); rule.onNodeWithText("Lixeira").assertDoesNotExist()
+        rule.onNodeWithContentDescription("Opções de Sem título").performClick(); rule.onNodeWithText("Excluir").performClick(); shot("t-excluir"); last("Excluir")
+        wait("Lixeira"); assertEquals(0, library.list().size); last("Lixeira"); shot("t-lixeira"); rule.onNodeWithText("Recuperar").performClick()
+        until(20000) { library.list().map { it.id } == listOf(id) }; wait("Sem título"); rule.onNodeWithText("Lixeira").assertDoesNotExist()
+    }
+
+    /** Teclado, cores de anotação e leitura com pedal, no tema escuro. */
+    @Test @Config(qualifiers = "w1280dp-h800dp-land-night-xhdpi") fun `teclado, leitura e tema escuro`() {
+        val ids = Ids(); val ed = Edits(ids); val bar = "c5:q d5:q e5:q f5:q"
+        val id = library.create(ed.newScore("Longa", "Alguém", listOf("piano"), bars = 90).fill(0, 0, List(90) { bar }, ids)); library.create(ed.newScore("Outra", "", listOf("flute"), bars = 4))
+        rule.activityRule.scenario.recreate(); until(20000) { rule.onAllNodesWithContentDescription("Começo de ", substring = true).fetchSemanticsNodes().size == 2 }; shot("u-biblioteca-escura")
+        rule.onNodeWithText("Longa").performClick(); until(20000) { find(rule.activity.window.decorView)?.width?.let { it > 0 } == true }; repeat(5) { until(5000) { true }; Thread.sleep(100) }
+        val view = find(rule.activity.window.decorView)!!; val l = Engraver(library.load(id)).layout(); fun voice() = library.load(id).bar(0, 0, 0).voices[0]
+        fun key(k: Int, meta: Int = 0) { rule.runOnUiThread { val t = SystemClock.uptimeMillis(); for (a in 0..1) rule.activity.dispatchKeyEvent(android.view.KeyEvent(t, t, a, k, 0, meta)) }; rule.waitForIdle() }
+        val ctrl = android.view.KeyEvent.META_CTRL_ON or android.view.KeyEvent.META_CTRL_LEFT_ON
+        l.events.getValue(voice()[0].id).let { e -> (view.width / 124f).let { k -> val at = (e.x + 2.6f) * k to (e.heads[0].y + 2) * k; SystemClock.sleep(400); stylus(view, listOf(at, at), MotionEvent.TOOL_TYPE_FINGER) } }
+        rule.waitForIdle(); key(android.view.KeyEvent.KEYCODE_DPAD_UP); until(20000) { voice()[0].notes[0].pitch.midi == 74 }
+        key(android.view.KeyEvent.KEYCODE_DPAD_RIGHT); key(android.view.KeyEvent.KEYCODE_DPAD_DOWN, ctrl); until(20000) { voice()[1].notes[0].pitch.midi == 62 }; shot("u-editor-escuro")
+        key(android.view.KeyEvent.KEYCODE_Z, ctrl); key(android.view.KeyEvent.KEYCODE_Z, ctrl); until(20000) { voice().take(2).map { it.notes[0].pitch.midi } == listOf(72, 74) }
+        rule.onNodeWithText("Compasso 1").performClick(); shot("u-compasso-escuro"); rule.onNodeWithText("Fechar").performClick()
+        // três cores
+        rule.onNodeWithContentDescription("Anotar à mão").performClick(); for ((i, c) in listOf("Azul", "Vermelho", "Marca-texto").withIndex()) { rule.onNodeWithContentDescription(c).performClick(); rule.waitForIdle()
+            val y = l.systems[0].staves[0].y; pen(view, (0..40).map { p -> 20f + i * 25 + p * .5f to if (i == 2) y + 2 else y - 3 }) }
+        until(20000) { library.load(id).drawings.map { it.pen } == Pen.entries }; until(20000) { true }; repeat(5) { until(5000) { true }; Thread.sleep(100) }; shot("u-cores")
+        // leitura: as barras somem e o pedal vira
+        rule.onNodeWithContentDescription("Modo de leitura").performClick(); rule.waitForIdle(); rule.onNodeWithContentDescription("Desfazer").assertDoesNotExist(); shot("u-leitura-1")
+        val at = ScoreView::class.java.getDeclaredField("ty").apply { isAccessible = true }; val seen = mutableListOf(at.getFloat(view))
+        repeat(3) { key(android.view.KeyEvent.KEYCODE_PAGE_DOWN); seen += at.getFloat(view) }; assertEquals(seen.sortedDescending(), seen); assertEquals(4, seen.distinct().size); shot("u-leitura-4")
+        repeat(3) { key(android.view.KeyEvent.KEYCODE_PAGE_UP) }; assertEquals(seen[0], at.getFloat(view), 1f)
+        SystemClock.sleep(400); stylus(view, listOf(view.width * .8f to 600f, view.width * .8f to 600f), MotionEvent.TOOL_TYPE_FINGER); assertEquals(seen[1], at.getFloat(view), 1f); assertEquals(90 * 4, library.load(id).locate().count { it.second.notes.isNotEmpty() })
+        key(android.view.KeyEvent.KEYCODE_ESCAPE); rule.onNodeWithContentDescription("Desfazer").assertExists()
+    }
+
+    /** Em pé a folha cabe inteira: a leitura vira de página em página. */
+    @Test @Config(qualifiers = "w800dp-h1280dp-port-xhdpi") fun `tablet em pe`() {
+        val ids = Ids(); val id = library.create(Edits(ids).newScore("Longa", "", listOf("piano"), bars = 90).fill(0, 0, List(90) { "c5:q d5:q e5:q f5:q" }, ids))
+        rule.activityRule.scenario.recreate(); until(20000) { rule.onAllNodesWithText("Longa").fetchSemanticsNodes().isNotEmpty() }; rule.onNodeWithText("Longa").performClick()
+        until(20000) { find(rule.activity.window.decorView)?.width?.let { it > 0 } == true }; repeat(5) { until(5000) { true }; Thread.sleep(100) }
+        val view = find(rule.activity.window.decorView)!!; val e = Engraver(library.load(id)).layout().events.getValue(library.load(id).bar(0, 0, 0).voices[0][0].id)
+        shot("v-em-pe"); (view.width / 124f).let { k -> val at = (e.x + 2.6f) * k to (e.heads[0].y + 2) * k; SystemClock.sleep(400); stylus(view, listOf(at, at), MotionEvent.TOOL_TYPE_FINGER) }; shot("v-em-pe-selecao")
+        rule.onNodeWithContentDescription("Mais opções").performClick(); rule.onNodeWithText("Modo de leitura").performClick(); rule.waitForIdle()
+        val ty = ScoreView::class.java.getDeclaredField("ty").apply { isAccessible = true }; val k = view.width / 124f; val a = ty.getFloat(view); rule.runOnUiThread { view.turn(1) }; shot("v-em-pe-leitura")
+        assertEquals((Engraver(library.load(id)).layout().pages[0].h + 2) * k, a - ty.getFloat(view), 2f)
     }
 
     private fun pad(v: View): TrainingPad? = v as? TrainingPad ?: (v as? ViewGroup)?.let { g -> (0 until g.childCount).firstNotNullOfOrNull { pad(g.getChildAt(it)) } }

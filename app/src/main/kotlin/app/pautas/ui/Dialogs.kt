@@ -123,7 +123,7 @@ fun NewScoreDialog(onClose: () -> Unit, onCreate: (Score) -> Unit) {
     var bars by remember { mutableIntStateOf(16) }; var pickup by remember { mutableStateOf<Int?>(null) }
     Panel("Nova partitura", onClose, "Criar", {
         var n = 0L
-        onCreate(Edits { ++n }.newScore(title.trim().ifEmpty { "Sem título" }, composer.trim(), insts.toList(), time, key, bpm ?: 100.0, bars, pickup))
+        onCreate(Edits { ++n }.newScore(title.trim(), composer.trim(), insts.toList(), time, key, bpm ?: 100.0, bars, pickup))
     }, true, insts.isNotEmpty(), scroll = false, wide = true) { Row(horizontalArrangement = Arrangement.spacedBy(28.dp)) { Column(Modifier.weight(1f).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         OutlinedTextField(title, { title = it }, Modifier.fillMaxWidth(), label = { Text("Título") }, singleLine = true)
         OutlinedTextField(composer, { composer = it }, Modifier.fillMaxWidth(), label = { Text("Compositor") }, singleLine = true)
@@ -147,7 +147,7 @@ fun NewScoreDialog(onClose: () -> Unit, onCreate: (Score) -> Unit) {
             val chosen = listOf(title, composer, insts.toList(), time, key, bpm, bars, pickup)
             val page by produceState<Page?>(null, chosen) { value = withContext(Dispatchers.Default) {
                 var n = 0L
-                if (insts.isEmpty()) null else Engraver(Edits { ++n }.newScore(title.trim().ifEmpty { "Sem título" }, composer.trim(), insts.toList(), time, key, bpm ?: 100.0, minOf(bars, 32), pickup)).layout().pages.first()
+                if (insts.isEmpty()) null else Engraver(Edits { ++n }.newScore(title.trim(), composer.trim(), insts.toList(), time, key, bpm ?: 100.0, minOf(bars, 32), pickup)).layout().pages.first()
             } }
             PagePreview(page, Modifier.padding(8.dp).width(400.dp).aspectRatio(210f / 297, true).border(1.dp, MaterialTheme.colorScheme.outlineVariant))
         }
@@ -185,43 +185,50 @@ fun MeasureDialog(m: EditorModel, s: Score, at: Spot, onClose: () -> Unit) {
     val i = at.measure; val ms = s.measures[i]
     fun change(f: (Measure) -> Measure) = m.edit { editMeasure(it, i, f) }
     var tempo by remember { mutableStateOf(ms.tempoText.orEmpty()) }
+    var tab by remember { mutableIntStateOf(0) }
     Panel("Compasso ${i + 1}", onClose) {
-        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            Choice("Fórmula a partir daqui", s.times[i], TIMES, Modifier.weight(1f)) { t -> m.edit { setTime(it, i, t) } }
-            Choice("Armadura (som real)", s.keys[i], KEYS, Modifier.weight(1f)) { k -> m.edit { setKey(it, i, k) } }
-        }
-        if (!s.parts[at.part].inst.drums) OutlinedButton({
-            // com uma nota escolhida neste compasso, a clave entra antes dela
-            val sel = s.locate().firstOrNull { (l, e) -> e.id in m.selection && l.part == at.part && l.staff == at.staff && l.measure == i }?.first
-            onClose(); m.clefSpot = ClefSpot(at.part, at.staff, i, sel?.let { l -> s.voice(l).take(l.index).sumOf { it.ticks } } ?: 0)
-        }, Modifier.fillMaxWidth()) { Text("Clave de ${s.parts[at.part].name}") }
-        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            BpmField(ms.bpm, Modifier.weight(1f)) { b -> if (b != null || i > 0) m.type("bpm $i") { s -> editMeasure(s, i) { it.copy(bpm = b) } } }
-            OutlinedTextField(tempo, { t -> tempo = t; m.type("andamento $i") { s -> editMeasure(s, i) { it.copy(tempoText = t.trim().ifEmpty { null }) } } }, Modifier.weight(1f), label = { Text("Andamento (texto)") }, placeholder = { Text("Allegro") }, singleLine = true)
-        }
-        Toggle("Início de repetição", ms.repeatStart) { v -> change { it.copy(repeatStart = v) } }
-        Toggle("Fim de repetição", ms.repeatEnd) { v -> change { it.copy(repeatEnd = v) } }
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            @Composable fun Mark(label: String, on: Boolean, cp: Int? = null, f: (Measure) -> Measure) = FilterChip(on, { change(f) }, { Text(label) }, leadingIcon = cp?.let { { MusicGlyph(glyph(it), Modifier.size(24.dp), 4.5f) } })
-            Mark("Segno no começo", ms.segno, 0xE047) { it.copy(segno = !it.segno) }; Mark("Coda no começo", ms.coda, 0xE048) { it.copy(coda = !it.coda) }
-            Mark("Fine no fim", ms.fine) { it.copy(fine = !it.fine) }; Mark("Para a Coda no fim", ms.toCoda) { it.copy(toCoda = !it.toCoda) }
-        }
-        Choice("Salto no fim do compasso", ms.jump, listOf<Pair<Jump?, String>>(null to "Nenhum") + Jump.entries.map { it to it.label + if (it.segno) ", volta ao segno" else ", volta ao começo" }, Modifier.fillMaxWidth()) { j -> change { it.copy(jump = j) } }
-        jumpProblem(s)?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(if (ms.wide == 0) "Largura automática" else "Largura: ${ms.wide * 25}% a mais", Modifier.weight(1f))
-            PaletteButton("Estreitar o compasso", enabled = ms.wide > 0, icon = Icons.Down) { change { it.copy(wide = it.wide - 1) } }
-            PaletteButton("Alargar o compasso", enabled = ms.wide < 12, icon = Icons.Up) { change { it.copy(wide = it.wide + 1) } }
-        }
-        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            Choice("Casa", ms.volta, listOf(null to "Nenhuma", 1 to "1ª vez", 2 to "2ª vez", 3 to "3ª vez"), Modifier.weight(1f)) { v -> change { it.copy(volta = v) } }
-            Choice("Barra final", ms.barline, listOf(Barline.NORMAL to "Simples", Barline.DOUBLE to "Dupla", Barline.FINAL to "Final"), Modifier.weight(1f)) { v -> change { it.copy(barline = v) } }
-        }
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedButton({ m.edit { addMeasures(it, i) } }) { Text("Inserir antes") }
-            OutlinedButton({ m.edit { addMeasures(it, i + 1) } }) { Text("Inserir depois") }
-            OutlinedButton({ m.edit { addMeasures(it, it.measures.size, 8) } }) { Text("Mais 8 no fim") }
-            OutlinedButton({ if (m.edit { deleteMeasures(it, i, i) }) onClose() }) { Text("Excluir compasso", color = MaterialTheme.colorScheme.error) }
+        PrimaryTabRow(tab, containerColor = androidx.compose.ui.graphics.Color.Transparent) { listOf("Básico", "Repetições").forEachIndexed { n, t -> Tab(tab == n, { tab = n }, text = { Text(t) }) } }
+        if (tab == 0) {
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Choice("Fórmula a partir daqui", s.times[i], TIMES, Modifier.weight(1f)) { t -> m.edit { setTime(it, i, t) } }
+                Choice("Armadura (som real)", s.keys[i], KEYS, Modifier.weight(1f)) { k -> m.edit { setKey(it, i, k) } }
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                BpmField(ms.bpm, Modifier.weight(1f)) { b -> if (b != null || i > 0) m.type("bpm $i") { s -> editMeasure(s, i) { it.copy(bpm = b) } } }
+                OutlinedTextField(tempo, { t -> tempo = t; m.type("andamento $i") { s -> editMeasure(s, i) { it.copy(tempoText = t.trim().ifEmpty { null }) } } }, Modifier.weight(1f), label = { Text("Andamento (texto)") }, placeholder = { Text("Allegro") }, singleLine = true)
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Choice("Colcheias a partir daqui", ms.swing, listOf(null to if (s.swings[i]) "Com suingue, como antes" else "Iguais, como antes", true to "Com suingue", false to "Iguais"), Modifier.weight(1f)) { v -> change { it.copy(swing = v) } }
+                Choice("Barra final", ms.barline, listOf(Barline.NORMAL to "Simples", Barline.DOUBLE to "Dupla", Barline.FINAL to "Final"), Modifier.weight(1f)) { v -> change { it.copy(barline = v) } }
+            }
+            Toggle("Letra de ensaio" + ms.rehearsal?.let { ": $it" }.orEmpty(), ms.rehearsal != null) { m.edit { toggleRehearsal(it, i) } }
+            if (!s.parts[at.part].inst.drums) OutlinedButton({
+                // com uma nota escolhida neste compasso, a clave entra antes dela
+                val sel = s.locate().firstOrNull { (l, e) -> e.id in m.selection && l.part == at.part && l.staff == at.staff && l.measure == i }?.first
+                onClose(); m.clefSpot = ClefSpot(at.part, at.staff, i, sel?.let { l -> s.voice(l).take(l.index).sumOf { it.ticks } } ?: 0)
+            }, Modifier.fillMaxWidth()) { Text("Clave de ${s.parts[at.part].name}") }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(if (ms.wide == 0) "Largura automática" else "Largura: ${ms.wide * 25}% a mais", Modifier.weight(1f))
+                PaletteButton("Estreitar o compasso", enabled = ms.wide > 0, icon = Icons.Down) { change { it.copy(wide = it.wide - 1) } }
+                PaletteButton("Alargar o compasso", enabled = ms.wide < 12, icon = Icons.Up) { change { it.copy(wide = it.wide + 1) } }
+            }
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton({ m.edit { addMeasures(it, i) } }) { Text("Inserir antes") }
+                OutlinedButton({ m.edit { addMeasures(it, i + 1) } }) { Text("Inserir depois") }
+                OutlinedButton({ m.edit { addMeasures(it, it.measures.size, 8) } }) { Text("Mais 8 no fim") }
+                OutlinedButton({ if (m.edit { deleteMeasures(it, i, i) }) onClose() }) { Text("Excluir compasso", color = MaterialTheme.colorScheme.error) }
+            }
+        } else {
+            Toggle("Início de repetição", ms.repeatStart) { v -> change { it.copy(repeatStart = v) } }
+            Toggle("Fim de repetição", ms.repeatEnd) { v -> change { it.copy(repeatEnd = v) } }
+            Choice("Casa", ms.volta, listOf(null to "Nenhuma", 1 to "1ª vez", 2 to "2ª vez", 3 to "3ª vez"), Modifier.fillMaxWidth()) { v -> change { it.copy(volta = v) } }
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                @Composable fun Mark(label: String, on: Boolean, cp: Int? = null, f: (Measure) -> Measure) = FilterChip(on, { change(f) }, { Text(label) }, leadingIcon = cp?.let { { MusicGlyph(glyph(it), Modifier.size(24.dp), 4.5f) } })
+                Mark("Segno no começo", ms.segno, 0xE047) { it.copy(segno = !it.segno) }; Mark("Coda no começo", ms.coda, 0xE048) { it.copy(coda = !it.coda) }
+                Mark("Fine no fim", ms.fine) { it.copy(fine = !it.fine) }; Mark("Para a Coda no fim", ms.toCoda) { it.copy(toCoda = !it.toCoda) }
+            }
+            Choice("Salto no fim do compasso", ms.jump, listOf<Pair<Jump?, String>>(null to "Nenhum") + Jump.entries.map { it to it.label + if (it.segno) ", volta ao segno" else ", volta ao começo" }, Modifier.fillMaxWidth()) { j -> change { it.copy(jump = j) } }
+            jumpProblem(s)?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
         }
     }
 }
@@ -257,6 +264,7 @@ fun ChordDialog(m: EditorModel, s: Score, at: Mark.Chord, onClose: () -> Unit) {
             supportingText = { Text(if (t.isBlank() || good) "Comece com a letra de A a G. Use # para sustenido, b para bemol e / para o baixo." else "Isto não é uma cifra que o app conheça.") })
         Choice("Lugar no compasso", tick, (free + tick + at.tick).distinct().sorted().map { it to "Tempo " + beatName(s, at.measure, it) }, Modifier.fillMaxWidth()) { tick = it }
         OutlinedButton({ if (put(t)) m.chordSpot = m.score!!.nextChord(at.part, at.staff, at.measure, tick)?.let { at.copy(tick = it) } }, enabled = good) { Text("Salvar e pôr outra neste compasso") }
+        if (bar.chords.isNotEmpty()) OutlinedButton({ m.copyChords(at); onClose() }) { Text("Copiar as cifras deste compasso") }
         if (old != null) OutlinedButton({ if (m.edit { setChord(it, at.part, at.staff, at.measure, at.tick, "") }) onClose() }) { Text("Retirar esta cifra", color = MaterialTheme.colorScheme.error) }
     }
 }
@@ -343,11 +351,12 @@ fun PartsDialog(m: EditorModel, s: Score, onClose: () -> Unit) {
 @Composable
 fun PropertiesDialog(m: EditorModel, s: Score, onClose: () -> Unit) {
     var t by remember { mutableStateOf(s.title) }; var c by remember { mutableStateOf(s.composer) }
-    var land by remember { mutableStateOf(s.landscape) }; var size by remember { mutableFloatStateOf(s.spaceMm) }
-    Panel("Partitura", onClose, "Salvar", { m.edit { it.copy(title = t.trim(), composer = c.trim(), landscape = land, spaceMm = size) }; onClose() }, true) {
+    var land by remember { mutableStateOf(s.landscape) }; var courtesy by remember { mutableStateOf(s.courtesy) }; var size by remember { mutableFloatStateOf(s.spaceMm) }
+    Panel("Partitura", onClose, "Salvar", { m.edit { it.copy(title = t.trim(), composer = c.trim(), landscape = land, spaceMm = size, courtesy = courtesy) }; onClose() }, true) {
         OutlinedTextField(t, { t = it }, Modifier.fillMaxWidth(), label = { Text("Título") }, singleLine = true)
         OutlinedTextField(c, { c = it }, Modifier.fillMaxWidth(), label = { Text("Compositor") }, singleLine = true)
         Toggle("Página A4 deitada", land) { land = it }
+        Toggle("Acidentes de precaução entre parênteses", courtesy) { courtesy = it }
         Choice("Tamanho da pauta", size, listOf(1.1f to "Muito pequena (orquestra)", 1.35f to "Pequena", 1.6f to "Média", 1.75f to "Normal", 2.1f to "Grande"), Modifier.fillMaxWidth()) { size = it }
     }
 }
@@ -387,10 +396,10 @@ fun FixDialog(m: EditorModel, l: EditorModel.LastInk, onClose: () -> Unit) {
             Text("Toque no que saiu errado. O que estiver em azul será corrigido.", Modifier.weight(1f))
             FilterChip(single, { single = !single }, { Text("Escolher traço por traço") })
         }
-        InkPreview(l, picked, Modifier.fillMaxWidth().height(200.dp)) { i ->
+        OnPaper { InkPreview(l, picked, Modifier.fillMaxWidth().height(200.dp)) { i ->
             val g = if (single) setOf(i) else l.groups.firstOrNull { i in it }?.toSet() ?: setOf(i)
             picked = if (i in picked) picked - g else picked + g
-        }
+        } }
         for ((section, options) in Reading.all.groupBy { it.section }) {
             Text(section, style = MaterialTheme.typography.titleSmall)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -447,13 +456,13 @@ fun ExportDialog(m: EditorModel, s: Score, onClose: () -> Unit) {
     } }
     val part = m.only?.let { s.parts.getOrNull(it)?.name }
     Panel("Compartilhar ou exportar", { if (progress == null) onClose() }, enabled = progress == null) {
-        for (k in Export.entries) Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) { Text(k.label + if (part != null && k == Export.PDF) " (só $part)" else "", Modifier.weight(1f))
+        for (k in Export.entries) if (k != Export.PARTS || s.parts.size > 1) Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) { Text(k.label + if (part != null && k == Export.PDF) " (só $part)" else "", Modifier.weight(1f))
             if (k == Export.PDF) Button({ share(k) }, enabled = progress == null) { Text("Compartilhar") } else FilledTonalButton({ share(k) }, enabled = progress == null) { Text("Compartilhar") }
             OutlinedButton({
             kind = k
             save.launch(android.content.Intent(android.content.Intent.ACTION_CREATE_DOCUMENT).addCategory(android.content.Intent.CATEGORY_OPENABLE).setType(k.mime).putExtra(android.content.Intent.EXTRA_TITLE, fileName(s, k, m.only)))
         }, enabled = progress == null) { Text("Salvar") } }
-        if (s.parts.size > 1) Text("Compartilhar abre a lista do Android, com WhatsApp, e-mail e outros. Para o PDF de uma parte, escolha a parte no alto da tela antes.", style = MaterialTheme.typography.bodySmall)
+        if (s.parts.size > 1) Text("Compartilhar abre a lista do Android, com WhatsApp, e-mail e outros. Para o PDF de uma parte só, escolha a parte no alto da tela antes.", style = MaterialTheme.typography.bodySmall)
         progress?.let { p -> LinearProgressIndicator({ p }, Modifier.fillMaxWidth()) }
         error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
     }
