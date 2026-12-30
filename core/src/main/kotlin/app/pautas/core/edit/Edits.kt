@@ -31,7 +31,8 @@ class Edits(private val newId: () -> Long) {
     fun addPart(score: Score, instrument: String): Score {
         val inst = Instrument.byId(instrument)
         val same = score.parts.count { it.instrument == inst.id }
-        val part = Part(newId(), inst.id, if (same == 0) inst.label else "${inst.label} ${same + 1}",
+        val names = score.parts.map { it.name }.toSet()
+        val part = Part(newId(), inst.id, if (same == 0) inst.label else generateSequence(same + 1) { it + 1 }.map { "${inst.label} $it" }.first { it !in names },
             inst.clefs.map { c -> Staff(c, List(score.measures.size) { Bar() }) })
         return score.copy(parts = score.parts.map { p ->
             if (same == 1 && p.instrument == inst.id && p.name == inst.label) p.copy(name = "${inst.label} 1") else p
@@ -88,8 +89,10 @@ class Edits(private val newId: () -> Long) {
     fun insert(score: Score, l: Loc, e: Event): Score {
         val cap = score.capacity(l.measure)
         return cleanSpans(score.editVoice(l) { v ->
-            val out = v.toMutableList().apply { add(l.index.coerceIn(0, size), e) }
-            while (out.sumOf { it.ticks } > cap && out.last().isRest && out.last().id != e.id) out.removeAt(out.lastIndex)
+            val i = l.index.coerceIn(0, v.size); val inside = v.getOrNull(i - 1)?.dur?.tuplet?.id
+            if (inside != null && inside == v.getOrNull(i)?.dur?.tuplet?.id) throw EditException("Não dá para pôr outra figura no meio de uma quiáltera. Troque uma pausa dela por uma nota do mesmo valor")
+            val out = v.toMutableList().apply { add(i, e) }
+            while (out.sumOf { it.ticks } > cap && out.last().isRest && out.last().dur.tuplet == null && out.last().id != e.id) out.removeAt(out.lastIndex)
             val next = out.indexOfFirst { it.id == e.id } + 1
             while (out.sumOf { it.ticks } > cap && out.getOrNull(next)?.let { it.isRest && it.dur.tuplet == null } == true) {
                 out.removeAt(next)
@@ -113,12 +116,12 @@ class Edits(private val newId: () -> Long) {
     }
 
     /** Acrescenta (ou retira, se já existe) a altura no acorde. Numa pausa, transforma-a em nota. */
-    fun toggleNote(score: Score, id: Long, pitch: Pitch): Score = mapEvents(score, setOf(id)) { e, _, _ ->
+    fun toggleNote(score: Score, id: Long, pitch: Pitch): Score = cleanTies(mapEvents(score, setOf(id)) { e, _, _ ->
         val has = e.notes.any { it.pitch.diatonic == pitch.diatonic }
         if (has && e.notes.size == 1) e
         else if (has) e.copy(notes = e.notes.filter { it.pitch.diatonic != pitch.diatonic })
         else e.copy(notes = (e.notes + Note(pitch)).sortedBy { it.pitch })
-    }
+    }, score)
 
     /** Notas viram pausas (removidas se no fim da voz); pausas são removidas. Uma quiáltera só some inteira, para não sobrar fração de tempo. */
     fun delete(score: Score, ids: Set<Long>): Score = cleanSpans(score.copy(parts = score.parts.map { part ->
@@ -171,7 +174,7 @@ class Edits(private val newId: () -> Long) {
     private fun erase(s: Score, k: Mark): Score {
         fun event(f: (Event) -> Event) = mapEvents(s, setOf((k as Mark.OfEvent).id)) { e, _, _ -> f(e) }
         return when (k) {
-            is Mark.Head -> event { e -> e.copy(notes = e.notes.filter { it.pitch.diatonic != k.diatonic }) }
+            is Mark.Head -> cleanTies(event { e -> e.copy(notes = e.notes.filter { it.pitch.diatonic != k.diatonic }) }, s)
             is Mark.Accidental -> { val l = find(s, k.id) ?: return s
                 setAlter(s, setOf(k.id), s.event(l).graces.lastOrNull { it.diatonic == k.diatonic }?.alter ?: defaultAlter(s, l, k.diatonic), k.diatonic) }
             is Mark.Dot -> s.event(find(s, k.id) ?: return s).dur.let { setDuration(s, k.id, it.base, max(0, it.dots - 1)) }
@@ -219,8 +222,19 @@ class Edits(private val newId: () -> Long) {
         }
     }
 
-    /** Linha que perdeu uma ponta vai até a nota mais próxima que sobrou; sem notas para ligar, some. */
-    private fun cleanSpans(score: Score, old: Score): Score {
+    /** Desfaz a ligadura de valor das notas que a edição afastou da continuação; confere também os eventos de [new], que não estavam em [old]. */
+    private fun cleanTies(score: Score, old: Score, new: Collection<Long> = emptyList()): Score {
+        val was = HashMap<Long, Pair<Event, Event?>>()
+        eachVoice(old) { v -> v.forEachIndexed { i, e -> if (e.notes.any { it.tie }) was[e.id] = e to v.getOrNull(i + 1) } }
+        val next = HashMap<Long, Set<Int>>()
+        eachVoice(score) { v -> v.forEachIndexed { i, e -> val b = v.getOrNull(i + 1)
+            if (e.notes.any { it.tie } && (e.id in new || was[e.id]?.let { (a, z) -> a !== e || z !== b } == true)) next[e.id] = b?.notes.orEmpty().map { it.pitch.midi }.toSet() } }
+        return if (next.isEmpty()) score else mapEvents(score, next.keys) { e, _, _ -> e.copy(notes = e.notes.map { it.copy(tie = it.tie && it.pitch.midi in next.getValue(e.id)) }) }
+    }
+
+    /** Linha que perdeu uma ponta vai até a nota mais próxima que sobrou; sem notas para ligar, some. O mesmo cuidado com as ligaduras de valor. */
+    private fun cleanSpans(edited: Score, old: Score, new: Collection<Long> = emptyList()): Score {
+        val score = cleanTies(edited, old, new)
         val live = score.locate().filter { !it.second.isRest }.map { it.second.id }.toHashSet()
         val all = score.locate().map { it.second.id }.toHashSet()
         return score.copy(parts = score.parts.mapIndexed { pi, p -> p.copy(staves = p.staves.mapIndexed { si, st ->
@@ -258,17 +272,17 @@ class Edits(private val newId: () -> Long) {
     }
 
     /** Move por graus da escala, respeitando a armadura. */
-    fun moveSteps(score: Score, ids: Set<Long>, steps: Int): Score = mapEvents(score, ids) { e, part, m ->
+    fun moveSteps(score: Score, ids: Set<Long>, steps: Int): Score = cleanTies(mapEvents(score, ids) { e, part, m ->
         e.copy(notes = e.notes.map { n ->
             val d = (n.pitch.diatonic + steps).coerceIn(5, 65)
-            n.copy(pitch = Pitch.ofDiatonic(d, if (part.inst.drums) 0 else keyAlter(d.mod(7), score.writtenKey(part, m))), tie = false)
+            n.copy(pitch = Pitch.ofDiatonic(d, if (part.inst.drums) 0 else keyAlter(d.mod(7), score.writtenKey(part, m))))
         }, graces = e.graces.map { g -> (g.diatonic + steps).coerceIn(5, 65).let { d -> Pitch.ofDiatonic(d, if (part.inst.drums) 0 else keyAlter(d.mod(7), score.writtenKey(part, m))) } })
-    }
+    }, score)
 
-    fun transpose(score: Score, ids: Set<Long>, semitones: Int): Score = mapEvents(score, ids) { e, part, m ->
+    fun transpose(score: Score, ids: Set<Long>, semitones: Int): Score = cleanTies(mapEvents(score, ids) { e, part, m ->
         fun move(p: Pitch) = if (semitones % 12 == 0) p.copy(octave = p.octave + semitones / 12) else Pitch.ofMidi((p.midi + semitones).coerceIn(12, 120), score.writtenKey(part, m))
         if (part.inst.drums) e else e.copy(notes = e.notes.map { it.copy(pitch = move(it.pitch)) }, graces = e.graces.map(::move))
-    }
+    }, score)
 
     /** Muda a música inteira de tom: notas, armaduras e cifras. A grafia segue a distância entre as armaduras. */
     fun transposeAll(score: Score, semitones: Int): Score {
@@ -286,9 +300,16 @@ class Edits(private val newId: () -> Long) {
         }) }) })
     }
 
-    /** Aplica o acidente às notas de [ids] ([diatonic] restringe a uma nota do acorde). */
-    fun setAlter(score: Score, ids: Set<Long>, alter: Int, diatonic: Int? = null): Score = mapEvents(score, ids) { e, _, _ ->
-        e.copy(notes = e.notes.map { n -> if (diatonic == null || n.pitch.diatonic == diatonic) n.copy(pitch = n.pitch.copy(alter = alter)) else n })
+    /** Aplica o acidente às notas de [ids] ([diatonic] restringe a uma nota do acorde) e às que estão ligadas a elas. */
+    fun setAlter(score: Score, ids: Set<Long>, alter: Int, diatonic: Int? = null): Score {
+        val hit = HashSet<Pair<Long, Int>>()
+        for ((_, e) in score.locate()) if (e.id in ids) for (n in e.notes) if (diatonic == null || n.pitch.diatonic == diatonic) hit += e.id to n.pitch.diatonic
+        eachVoice(score) { v ->
+            val ties = v.zipWithNext().flatMap { (a, b) -> a.notes.filter { n -> n.tie && b.notes.any { it.pitch == n.pitch } }.map { n -> n.pitch.diatonic.let { (a.id to it) to (b.id to it) } } }
+            for ((a, b) in ties) if (a in hit) hit += b
+            for ((a, b) in ties.asReversed()) if (b in hit) hit += a
+        }
+        return mapEvents(score, hit.map { it.first }.toSet()) { e, _, _ -> e.copy(notes = e.notes.map { n -> if (e.id to n.pitch.diatonic in hit) n.copy(pitch = n.pitch.copy(alter = alter)) else n }) }
     }
 
     fun toggleArticulation(score: Score, ids: Set<Long>, a: Articulation): Score {
@@ -432,7 +453,11 @@ class Edits(private val newId: () -> Long) {
 
     fun copy(score: Score, ids: Set<Long>): Clip {
         val from = score.parts.flatMap { it.staves }.filter { st -> st.bars.any { b -> b.voices.any { v -> v.any { it.id in ids } } } }
-        val staves = from.map { st -> st.bars.map { b -> b.voices.map { v -> v.filter { it.id in ids } } } }
+        val staves = from.map { st -> st.bars.map { b -> b.voices.map { v ->
+            // pedaço de quiáltera leva a figura comum: sozinho, deixaria uma fração de tempo
+            val part = v.filter { it.id !in ids }.mapNotNull { it.dur.tuplet?.id }.toSet()
+            v.filter { it.id in ids }.map { if (it.dur.tuplet?.id in part) it.copy(dur = it.dur.copy(tuplet = null)) else it }
+        } } }
         if (staves.isEmpty()) return Clip(emptyList())
         val first = staves.minOf { st -> st.indexOfFirst { b -> b.any { it.isNotEmpty() } } }
         val last = staves.maxOf { st -> st.indexOfLast { b -> b.any { it.isNotEmpty() } } }
@@ -446,6 +471,7 @@ class Edits(private val newId: () -> Long) {
         val start = flat.indexOf(at.part to at.staff)
         val need = at.measure + clip.staves[0].size
         var out = if (need > score.measures.size) addMeasures(score, score.measures.size, need - score.measures.size) else score
+        val pasted = mutableListOf<Long>()
         clip.staves.forEachIndexed { i, bars ->
             val (p, s) = flat.getOrNull(start + i) ?: return@forEachIndexed
             val new = HashMap<Long, Long>()
@@ -468,8 +494,9 @@ class Edits(private val newId: () -> Long) {
                 }
             }
             clip.spans.getOrNull(i)?.let { l -> out = out.editStaff(p, s) { st -> st.copy(spans = st.spans + l.map { it.copy(start = new.getValue(it.start), end = new.getValue(it.end)) }) } }
+            pasted += new.values
         }
-        return cleanSpans(out, score)
+        return cleanSpans(out, score, pasted)
     }
 
     /** Copia com identificadores novos, anotados em [new], mantendo os grupos de quiálteras. */

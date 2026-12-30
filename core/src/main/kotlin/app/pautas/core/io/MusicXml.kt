@@ -247,7 +247,7 @@ object MusicXml {
 
         private fun part(el: Element, count: Int): Part {
             val def = root.kid("part-list")?.kids("score-part")?.firstOrNull { it.getAttribute("id") == el.getAttribute("id") }
-            val ms = el.kids("measure")
+            val ms = el.kids("measure"); val lead = root.kid("part") === el
             val firstAttr = ms.firstOrNull()?.kid("attributes")
             val nStaves = (firstAttr?.int("staves") ?: 1).coerceIn(1, 4)
             val tr = ms.firstNotNullOfOrNull { it.path("attributes", "transpose") }
@@ -274,7 +274,8 @@ object MusicXml {
                 val voices = List(nStaves) { LinkedHashMap<String, VoiceBuf>() }
                 var cur = 0; var maxAt = 0
                 var dyn: Dynamic? = null; var dynStaff = 0; var words: String? = null
-                var last: Pair<VoiceBuf, Int>? = null
+                var last: Pair<VoiceBuf, IntRange>? = null        // eventos da última nota: mais de um quando a duração foi partida
+                tuplet = null
                 val lastId = arrayOfNulls<Long>(nStaves)
                 val graces = HashMap<String, MutableList<Pitch>>()
                 val middle = List(nStaves) { java.util.TreeMap<Int, Clef>() }; val chords = List(nStaves) { java.util.TreeMap<Int, String>() }
@@ -317,7 +318,7 @@ object MusicXml {
                             if (dt.kid("coda") != null) measures[mi] = if (cur > 0) measures[mi].copy(toCoda = true) else measures[mi].copy(coda = true) }
                         for (dt in c.kids("direction-type")) for (d in dt.kids()) when (d.tagName) {
                             "dynamics" -> d.kids().firstOrNull()?.let { x -> Dynamic.entries.firstOrNull { it.xml == x.tagName }?.let { dyn = it; dynStaff = st } ?: run { warn += "Dinâmica \"${x.tagName}\" ignorada" } }
-                            "words" -> if (moved) {} else if (cur == 0 && c.kid("sound")?.hasAttribute("tempo") == true) measures[mi] = measures[mi].copy(tempoText = d.textContent.trim().ifEmpty { null })
+                            "words" -> if (moved) {} else if (cur == 0 && (c.kid("sound")?.hasAttribute("tempo") == true || lead && c.kid("staff") == null && d.getAttribute("font-weight") == "bold" && measures[mi].tempoText == null)) measures[mi] = measures[mi].copy(tempoText = d.textContent.trim().ifEmpty { null })
                                 else words = d.textContent.trim().ifEmpty { null }
                             "metronome" -> d.str("per-minute")?.toDoubleOrNull()?.let { bpm ->
                                 val unit = Base.entries.firstOrNull { it.xml == d.str("beat-unit") } ?: Base.QUARTER
@@ -343,7 +344,7 @@ object MusicXml {
                     }
                     "note" -> {
                         if (c.kid("grace") != null) { pitch(c, inst, shift, mi)?.let { graces.getOrPut(c.str("voice") ?: "1") { mutableListOf() } += it }; continue }
-                        if (c.kid("cue") != null) { warn += "Notas guia foram ignoradas"; continue }
+                        if (c.kid("cue") != null) { warn += "Notas guia foram ignoradas"; last = null; if (c.kid("chord") == null) { cur += ticks(c, div); maxAt = maxOf(maxAt, cur) }; continue }
                         val lyrics = c.kids("lyric").associate { y -> ((y.getAttribute("number").toIntOrNull() ?: 1) - 1).coerceIn(0, 9) to
                             (y.kids("text").joinToString(" ") { it.textContent.trim() }.replace(Regex("[\\s-]+"), "\u00a0").let { t -> if (t.isEmpty()) (if (y.kid("extend") != null) "_" else "") else if (y.str("syllabic") in listOf("begin", "middle")) "$t-" else t }) }
                             .let { m -> List((m.keys.maxOrNull() ?: -1) + 1) { m[it].orEmpty() } }
@@ -352,8 +353,8 @@ object MusicXml {
                         val pitch = pitch(c, inst, shift, mi)
                         val tie = c.kids("tie").any { it.getAttribute("type") == "start" } || c.kid("notations")?.kids("tied")?.any { it.getAttribute("type") == "start" } == true
                         if (c.kid("chord") != null) {
-                            val (buf, i) = last ?: continue
-                            if (pitch != null) buf.evs[i] = buf.evs[i].let { e -> e.copy(notes = (e.notes + Note(pitch, tie)).distinctBy { it.pitch.diatonic to it.pitch.alter }.sortedBy { it.pitch }) }
+                            val (buf, r) = last ?: continue
+                            if (pitch != null) for (i in r) buf.evs[i] = buf.evs[i].let { e -> e.copy(notes = (e.notes + Note(pitch, tie || i < r.last)).distinctBy { it.pitch.diatonic to it.pitch.alter }.sortedBy { it.pitch }) }
                             continue
                         }
                         val buf = voices[st].getOrPut(c.str("voice") ?: "1") { VoiceBuf() }
@@ -391,7 +392,7 @@ object MusicXml {
                         }
                         if (dynStaff == st) dyn = null
                         words = null
-                        last = if (pitch == null) null else buf to buf.evs.lastIndex
+                        last = if (pitch == null) null else buf to buf.evs.size - durs.size..buf.evs.lastIndex
                         lastId[st] = id
                         pendingWedge.filter { it.first == st }.forEach { open[it.third] = it.second to id; pendingWedge.remove(it) }
                         for (sl in nots.flatMap { it.kids("slur") }) {
@@ -410,7 +411,10 @@ object MusicXml {
                 if (graces.isNotEmpty()) warn += "Apoggiaturas no fim do compasso ${mi + 1}, sem nota depois, foram ignoradas"
                 volta?.let { measures[mi] = measures[mi].copy(volta = it) }   // casa de vários compassos
                 val cap = time.ticks
-                if (me != null && maxAt in 1 until cap && (mi == 0 || me.getAttribute("implicit") == "yes")) measures[mi] = measures[mi].copy(length = maxOf(maxAt, measures[mi].length ?: 0))
+                // compasso mais comprido que a fórmula, ou que o encurtado por outra parte: cresce em vez de perder notas
+                val sung = voices.maxOf { v -> v.values.filter { b -> b.evs.any { !it.isRest } }.maxOfOrNull { it.at } ?: 0 }; val was = measures[mi].length
+                val len = if (sung > cap) minOf(sung, 4 * cap) else if (me != null && maxAt in 1 until cap && (mi == 0 || me.getAttribute("implicit") == "yes")) maxAt else if (was != null) sung else 0
+                if (len > (was ?: 0)) measures[mi] = measures[mi].copy(length = len)
                 voices.forEachIndexed { s, map ->
                     val vs = map.values.map { b -> if (b.evs.all { it.isRest && it.articulations.isEmpty() && it.dynamic == null && it.text == null }) emptyList() else fit(b.evs, maxOf(cap, measures[mi].length ?: 0), mi) }
                         .filter { it.isNotEmpty() }

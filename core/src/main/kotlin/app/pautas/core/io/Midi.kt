@@ -20,7 +20,7 @@ object Midi {
         val tracks = mutableListOf<ByteArray>()
         val cond = Track()
         cond.meta(0, 3, score.title.toByteArray())
-        for (t in perf.tempos) (60_000_000 / t.bpm).toInt().let { cond.meta(t.tick / SCALE, 0x51, byteArrayOf((it shr 16).toByte(), (it shr 8).toByte(), it.toByte())) }
+        for (t in perf.tempos) (60_000_000 / t.bpm).toInt().coerceAtMost(0xFFFFFF).let { cond.meta(t.tick / SCALE, 0x51, byteArrayOf((it shr 16).toByte(), (it shr 8).toByte(), it.toByte())) }
         var last: Pair<TimeSig, Int>? = null
         for (b in perf.bars) {
             val now = score.times[b.measure] to score.keys[b.measure]
