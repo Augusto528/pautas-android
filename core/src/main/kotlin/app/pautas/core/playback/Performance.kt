@@ -156,9 +156,13 @@ class Performance(val notes: List<PlayNote>, val bars: List<PlayBar>, val tempos
                 var open = HashMap<Int, PlayNote>()          // notas ligadas à espera do próximo evento
                 for (bar in bars) {
                     var t = 0
-                    val key = score.writtenKey(part, bar.measure)
-                    for (e in st.bars[bar.measure].voices.getOrElse(v) { emptyList() }) {
-                        val s = bar.start + t; val end = s + e.ticks
+                    val key = score.writtenKey(part, bar.measure); val evs = st.bars[bar.measure].voices.getOrElse(v) { emptyList() }
+                    // suingue: a segunda colcheia do tempo atrasa um terço; tempos com figuras menores ou quiálteras ficam retos
+                    val pick = (score.times[bar.measure].ticks - bar.length).coerceAtLeast(0); val swing = score.swings[bar.measure] && score.times[bar.measure].unit <= 4
+                    val straight = if (swing) evs.runningFold(pick) { a, e -> a + e.ticks }.filter { it % (TPQ / 2) != 0 }.map { it / TPQ }.toSet() else emptySet()
+                    fun swung(at: Int) = bar.start + at + if (swing && (at + pick) % TPQ == TPQ / 2 && (at + pick) / TPQ !in straight) TPQ / 6 else 0
+                    for (e in evs) {
+                        val s = swung(t); val end = swung(t + e.ticks); val len = end - s
                         val w = starts[bar.measure] + t
                         val a = e.articulations
                         if (Articulation.FERMATA in a) holds[s] = maxOf(end, holds[s] ?: 0)
@@ -173,19 +177,25 @@ class Performance(val notes: List<PlayNote>, val bars: List<PlayBar>, val tempos
                         val vl = (vel(w) + (if (Articulation.ACCENT in a) 18 else 0) + (if (Articulation.MARCATO in a) 26 else 0)).coerceIn(1, 127)
                         val next = HashMap<Int, PlayNote>()
                         // apoggiaturas: antes do tempo; no começo da música, atrasam a nota
-                        val gl = minOf(TPQ / 8, e.ticks / 8); val gs = if (e.graces.isEmpty() || s >= gl * e.graces.size) s else s + gl * e.graces.size
+                        val gl = minOf(TPQ / 8, len / 8); val gs = if (e.graces.isEmpty() || s >= gl * e.graces.size) s else s + gl * e.graces.size
                         e.graces.forEachIndexed { i, g -> val a0 = gs - gl * (e.graces.size - i); out += PlayNote(p, score.sounding(part, g).coerceIn(0, 127), (vl * .85).toInt().coerceAtLeast(1), a0, a0 + gl) }
                         for (n in e.notes) {
                             val k = score.sounding(part, n.pitch).coerceIn(0, 127)
                             val before = open.remove(k); val held = before?.takeIf { it.end == s }
                             if (held == null) before?.let { out += it }     // o compasso acabou antes da continuação
-                            val cut = if (n.tie) end else s + (e.ticks * gate).toInt()
+                            val cut = if (n.tie) end else s + (len * gate).toInt()
                             if (Articulation.TRILL in a && !part.inst.drums) {
                                 val d = n.pitch.diatonic + 1
                                 val up = score.sounding(part, Pitch.ofDiatonic(d, keyAlter(d.mod(7), key)))
-                                val step = minOf(TPQ / 8, e.ticks)
+                                val step = minOf(TPQ / 8, len)
                                 held?.let { out += it }
-                                for (q in 0 until e.ticks / step) out += PlayNote(p, if (q % 2 == 0) k else up, vl, s + q * step, s + (q + 1) * step)
+                                for (q in 0 until len / step) out += PlayNote(p, if (q % 2 == 0) k else up, vl, s + q * step, s + (q + 1) * step)
+                                continue
+                            }
+                            if (e.tremolo > 0) {
+                                val step = (TPQ shr (e.dur.base.flags + e.tremolo)).coerceAtMost(len); val times = len / step
+                                held?.let { out += it }
+                                for (q in 0 until times) out += PlayNote(p, k, vl, s + q * step, if (q == times - 1) end else s + (q + 1) * step)
                                 continue
                             }
                             val pn = PlayNote(p, k, held?.velocity ?: vl, held?.start ?: gs, cut)

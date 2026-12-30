@@ -25,9 +25,8 @@ class Fix(val strokes: List<Int>, val kind: String, val base: Base? = null, val 
 class Written(val page: Int, val x: Float, val y: Float)
 
 /** Converte tinta em edições da partitura usando o contexto musical (pauta, compasso, notas vizinhas). */
-class InkInterpreter(private val edits: Edits, private val newId: () -> Long, private val net: SymbolNet = SymbolNet.default, hand: Float = 1f) {
+class InkInterpreter(private val edits: Edits, private val newId: () -> Long, private val net: SymbolNet = SymbolNet.default, hand: Float = 1f, private val reader: ChordReader = ChordReader()) {
     private val segmenter = Segmenter(net)
-    private val reader = ChordReader()
 
     /** Tamanho da letra de quem escreve; 1 = haste de 3,5 espaços. Ajusta as distâncias aceitas. */
     @Volatile private var knownHand = hand

@@ -144,11 +144,7 @@ class Fit(val last: FloatArray, val hand: Float, val before: Int, val after: Int
  */
 class Trainer(private val samples: List<Sample>, private val rate: Float = .003f, private val pull: Float = .02f, private val steps: Int = 120) {
     private val base = SymbolNet.default
-    private val n = SymbolNet.CLASSES.size
     val hand = handOf(samples)
-
-    /** Exemplo para a rede: características de um desenho e a sua classe ou, sem ela, a resposta de fábrica, a manter. */
-    private class Row(val fold: Int, val x: FloatArray, val y: Int, val keep: FloatArray? = null)
 
     private val fold = IntArray(samples.size).also { f -> val seen = HashMap<String, Int>(); samples.forEachIndexed { i, s -> f[i] = seen.merge(s.exercicio, 1, Int::plus)!! % FOLDS } }
 
@@ -166,31 +162,11 @@ class Trainer(private val samples: List<Sample>, private val rate: Float = .003f
         for (k in 0 until FOLDS) {
             val out = samples.indices.filter { fold[it] == k }
             if (out.isEmpty()) continue
-            val net = SymbolNet(SymbolNet.bytes, solve(rows.filter { it.fold != k }))
+            val net = SymbolNet(SymbolNet.bytes, solve(base, rows.filter { it.fold != k }, rate, pull, steps))
             for (i in out) { val a = reads(samples[i], base, 1f) ?: continue; total++; if (a) before++; if (reads(samples[i], net, hand)!!) after++ }
             progress(.5f + .4f * (k + 1) / FOLDS)
         }
-        return Fit(solve(rows), hand, before, after, total).also { progress(1f) }
-    }
-
-    /** Descida pelo gradiente (Adam) na entropia cruzada mais a distância aos pesos de fábrica. */
-    private fun solve(rows: List<Row>): FloatArray {
-        val w0 = base.last; if (rows.isEmpty()) return w0
-        val w = w0.copyOf(); val g = FloatArray(w.size); val m = FloatArray(w.size); val v = FloatArray(w.size); val o = FloatArray(n); val f = SymbolNet.FEATURES
-        for (t in 1..steps) {
-            for (i in g.indices) g[i] = pull * (w[i] - w0[i])
-            for (r in rows) {
-                for (j in 0 until n) o[j] = w[f * n + j]
-                for (i in 0 until f) { val x = r.x[i]; if (x != 0f) for (j in 0 until n) o[j] += x * w[i * n + j] }
-                SymbolNet.softmax(o); if (r.keep == null) o[r.y] -= 1f else for (j in 0 until n) o[j] -= r.keep[j]
-                for (j in 0 until n) o[j] /= rows.size.toFloat()
-                for (i in 0 until f) { val x = r.x[i]; if (x != 0f) for (j in 0 until n) g[i * n + j] += x * o[j] }
-                for (j in 0 until n) g[f * n + j] += o[j]
-            }
-            val a = rate * sqrt(1 - .999f.pow(t)) / (1 - .9f.pow(t))
-            for (i in w.indices) { m[i] = .9f * m[i] + .1f * g[i]; v[i] = .999f * v[i] + .001f * g[i] * g[i]; w[i] -= a * m[i] / (sqrt(v[i]) + 1e-8f) }
-        }
-        return w
+        return Fit(solve(base, rows, rate, pull, steps), hand, before, after, total).also { progress(1f) }
     }
 
     /** Desenhos com classe conhecida dentro de uma amostra: o símbolo inteiro e as cabeças escritas à parte. */
@@ -207,6 +183,50 @@ class Trainer(private val samples: List<Sample>, private val rate: Float = .003f
         private const val FOLDS = 4
         private const val COPIES = 8
         private const val JUNK = 1f
+
+        /** Exemplo para a rede: características de um desenho e a sua classe ou, sem ela, a resposta de fábrica, a manter. */
+        private class Row(val fold: Int, val x: FloatArray, val y: Int, val keep: FloatArray? = null)
+
+        /** Descida pelo gradiente (Adam) na entropia cruzada mais a distância aos pesos de fábrica. */
+        private fun solve(base: SymbolNet, rows: List<Row>, rate: Float = .003f, pull: Float = .02f, steps: Int = 120): FloatArray {
+            val w0 = base.last; val n = w0.size / (SymbolNet.FEATURES + 1); if (rows.isEmpty()) return w0
+            val w = w0.copyOf(); val g = FloatArray(w.size); val m = FloatArray(w.size); val v = FloatArray(w.size); val o = FloatArray(n); val f = SymbolNet.FEATURES
+            for (t in 1..steps) {
+                for (i in g.indices) g[i] = pull * (w[i] - w0[i])
+                for (r in rows) {
+                    for (j in 0 until n) o[j] = w[f * n + j]
+                    for (i in 0 until f) { val x = r.x[i]; if (x != 0f) for (j in 0 until n) o[j] += x * w[i * n + j] }
+                    SymbolNet.softmax(o); if (r.keep == null) o[r.y] -= 1f else for (j in 0 until n) o[j] -= r.keep[j]
+                    for (j in 0 until n) o[j] /= rows.size.toFloat()
+                    for (i in 0 until f) { val x = r.x[i]; if (x != 0f) for (j in 0 until n) g[i * n + j] += x * o[j] }
+                    for (j in 0 until n) g[f * n + j] += o[j]
+                }
+                val a = rate * sqrt(1 - .999f.pow(t)) / (1 - .9f.pow(t))
+                for (i in w.indices) { m[i] = .9f * m[i] + .1f * g[i]; v[i] = .999f * v[i] + .001f * g[i] * g[i]; w[i] -= a * m[i] / (sqrt(v[i]) + 1e-8f) }
+            }
+            return w
+        }
+
+        /**
+         * O mesmo ajuste para as letras das cifras, a partir das cifras corrigidas no editor. O texto certo diz quais traços são cada letra;
+         * as divisões erradas dos mesmos traços continuam com a resposta de fábrica. Nulo quando nenhuma amostra serve.
+         */
+        fun chords(samples: List<Sample>): Fit? {
+            val base = ChordReader.default; val rnd = Random(1)
+            val l = samples.filter { it.exercicio == "cifra" && it.simbolo != null }.mapNotNull { s -> ChordReader(base).align(s.strokes, s.simbolo!!)?.let { s to it } }
+            if (l.isEmpty()) return null
+            val rows = l.flatMapIndexed { i, (s, a) -> val h = a[0].first.let { g -> g.maxOf { it.y1 } - g.minOf { it.y0 } }.coerceAtLeast(.1f)
+                fun fit(g: List<Stroke>) = g.map { it.scale(2.5f / h) }
+                val right = a.map { it.first.toSet() }.toSet(); val all = s.strokes.sortedBy { it.x0 + it.x1 }
+                a.flatMap { (g, y) -> List(COPIES) { c -> Row(i % FOLDS, base.features(if (c == 0) fit(g) else vary(fit(g), rnd)), y) } } +
+                    all.indices.flatMap { p -> (p + 1..min(p + 3, all.size)).map { all.subList(p, it) } }.filter { it.toSet() !in right }.map { g -> Row(i % FOLDS, base.features(fit(g)), -1, base.classify(fit(g))) } }
+            fun reads(net: SymbolNet, s: Sample) = ChordReader(net).read(s.strokes)?.text == s.simbolo
+            var before = 0; var after = 0
+            for (k in 0 until FOLDS) { val out = l.filterIndexed { i, _ -> i % FOLDS == k }; if (out.isEmpty()) continue
+                val net = SymbolNet(ChordReader.bytes, solve(base, rows.filter { it.fold != k }), ChordReader.CLASSES.size)
+                for ((s) in out) { if (reads(base, s)) before++; if (reads(net, s)) after++ } }
+            return Fit(solve(base, rows), 1f, before, after, l.size)
+        }
 
         /** Grupo errado de traços: parte de um símbolo ou dois símbolos vizinhos, como no treino original (tools/recognizer/train.py). */
         private fun junk(l: List<Pair<String, List<Stroke>>>, rnd: Random): List<Stroke> {
@@ -264,7 +284,7 @@ class HandStore(private val dir: File) {
     /** Junta amostras vindas de um arquivo, sem repetir as que já estão aqui; devolve quantas entraram. */
     @Synchronized fun merge(l: List<Sample>): Int { val old = samples(); val all = (old + l).distinct(); save(all); return all.size - old.distinct().size }
     @Synchronized fun remove(exercise: String) = save(samples().filter { it.exercicio != exercise })
-    @Synchronized fun clear() { file.delete(); fit.delete() }
+    @Synchronized fun clear() { file.delete(); reset() }
 
     private fun save(l: List<Sample>) = write(file) { it.write(Samples.encode(l).toByteArray()) }
 
@@ -275,9 +295,15 @@ class HandStore(private val dir: File) {
         if (!tmp.renameTo(f)) throw IOException("Não foi possível gravar ${f.name}")
     }
 
-    val adjusted get() = fit.exists()
+    val adjusted get() = fit.exists() || letters.exists()
     @Synchronized fun adopt(f: Fit) = write(fit) { o -> o.writeLong(crc); o.writeFloat(f.hand); f.last.forEach(o::writeFloat) }
-    @Synchronized fun reset() { fit.delete() }
+    @Synchronized fun reset() { fit.delete(); letters.delete() }
+
+    private val letters = File(dir, "ajuste-cifras.bin"); private val lettersCrc by lazy { CRC32().apply { update(ChordReader.bytes) }.value }
+    @Synchronized fun adoptChords(f: Fit) = write(letters) { o -> o.writeLong(lettersCrc); f.last.forEach(o::writeFloat) }
+    /** Leitor de cifras em uso; o ajuste de uma rede antiga não vale para a nova e espera ser refeito. */
+    @Synchronized fun chords(): ChordReader = (if (!letters.exists()) null else runCatching { DataInputStream(letters.inputStream().buffered()).use { i ->
+        if (i.readLong() != lettersCrc) null else ChordReader(SymbolNet(ChordReader.bytes, FloatArray(ChordReader.default.last.size) { i.readFloat() }, ChordReader.CLASSES.size)) } }.getOrNull()) ?: ChordReader()
 
     /** Rede e tamanho da letra em uso; sem ajuste válido, os de fábrica. */
     @Synchronized fun current(): Pair<SymbolNet, Float> = read() ?: (SymbolNet.default to 1f)
@@ -288,5 +314,5 @@ class HandStore(private val dir: File) {
     } }.getOrNull()
 
     /** Refaz o ajuste depois de uma atualização que trouxe pesos novos. */
-    fun refresh() { if (adjusted && synchronized(this) { read() } == null) Trainer(samples()).fit().let { if (it.better) adopt(it) else reset() } }
+    fun refresh() { if (fit.exists() && synchronized(this) { read() } == null) Trainer(samples()).fit().let { if (it.better) adopt(it) else synchronized(this) { fit.delete() } } }
 }

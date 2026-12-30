@@ -78,6 +78,8 @@ object MusicXml {
                     info.bpm?.let { sb.append("""<sound tempo="$it"/>""") }
                     l("</direction>")
                 }
+                if (pi == 0) info.rehearsal?.let { l("""<direction placement="above"><direction-type><rehearsal>${esc(it)}</rehearsal></direction-type></direction>""") }
+                if (pi == 0) info.swing?.let { l("""<direction placement="above"><direction-type><words>${if (it) "Swing" else "Straight"}</words></direction-type><sound><swing>${if (it) "<first>2</first><second>1</second><swing-type>eighth</swing-type>" else "<straight/>"}</swing></sound></direction>""") }
                 fun sign(type: String, sound: String) = l("""<direction placement="above"><direction-type>$type</direction-type><sound $sound/></direction>""")
                 if (pi == 0 && info.segno) sign("<segno/>", "segno=\"segno\"")
                 if (pi == 0 && info.coda) sign("<coda/>", "coda=\"coda\"")
@@ -121,7 +123,7 @@ object MusicXml {
                                 ends[si][e.id].orEmpty().filter { it.value.type == SpanType.SLUR }.forEach { append("""<slur type="stop" number="${it.index % 6 + 1}"/>""") }
                                 starts[si][e.id].orEmpty().filter { it.value.type == SpanType.SLUR }.forEach { append("""<slur type="start" number="${it.index % 6 + 1}"/>""") }
                                 val art = e.articulations.filter { it != Articulation.FERMATA && it != Articulation.TRILL }
-                                if (Articulation.TRILL in e.articulations) append("<ornaments><trill-mark/></ornaments>")
+                                if (Articulation.TRILL in e.articulations || e.tremolo > 0) append("<ornaments>${if (Articulation.TRILL in e.articulations) "<trill-mark/>" else ""}${if (e.tremolo > 0) "<tremolo type=\"single\">${e.tremolo}</tremolo>" else ""}</ornaments>")
                                 if (art.isNotEmpty()) append("<articulations>${art.joinToString("") { "<${it.xml}/>" }}</articulations>")
                                 if (Articulation.FERMATA in e.articulations) append("<fermata/>")
                             }
@@ -227,6 +229,8 @@ object MusicXml {
     private class Reader(private val root: Element, private val ids: () -> Long) {
         private val warn = LinkedHashSet<String>()
         private val measures = mutableListOf<Measure>()
+        /** Nos nossos arquivos o número diz qual das quatro vozes é, mesmo que as anteriores estejam vazias. */
+        private val own = root.str("identification", "encoding", "software") == "Pautas"
 
         fun read(): Result {
             val parts = root.kids("part")
@@ -306,13 +310,15 @@ object MusicXml {
                     "harmony" -> chord(c)?.let { t -> chords[((c.int("staff") ?: 1) - 1).coerceIn(0, nStaves - 1)][(cur + Math.round((c.str("offset")?.toDoubleOrNull() ?: 0.0) * TPQ / div).toInt()).coerceAtLeast(0)] = t } ?: run { if (c.str("kind") != "none") warn += "Cifra não reconhecida no compasso ${mi + 1}" }
                     "backup" -> cur = (cur - ticks(c, div)).coerceAtLeast(0)
                     "forward" -> { cur += ticks(c, div); maxAt = maxOf(maxAt, cur) }
-                    "sound" -> { c.getAttribute("tempo").toDoubleOrNull()?.let { setTempo(mi, it) }; navigate(c, "", mi) }
+                    "sound" -> { swing(c, mi); c.getAttribute("tempo").toDoubleOrNull()?.let { setTempo(mi, it) }; navigate(c, "", mi) }
                     "barline" -> barline(c, mi)
                     "direction" -> {
                         val st = ((c.int("staff") ?: 1) - 1).coerceIn(0, nStaves - 1)
                         c.kid("sound")?.getAttribute("tempo")?.toDoubleOrNull()?.let { setTempo(mi, it) }
                         val said = c.kids("direction-type").flatMap { it.kids("words") }.joinToString(" ") { it.textContent.trim() }
-                        val moved = navigate(c.kid("sound"), said, mi)
+                        c.kid("sound")?.let { swing(it, mi) }
+                        val moved = navigate(c.kid("sound"), said, mi) || c.path("sound", "swing") != null
+                        c.kids("direction-type").firstNotNullOfOrNull { it.str("rehearsal") }?.takeIf { it.isNotEmpty() }?.let { measures[mi] = measures[mi].copy(rehearsal = it.take(8)) }
                         if (c.kid("sound") == null) for (dt in c.kids("direction-type")) { if (dt.kid("segno") != null) measures[mi] = measures[mi].copy(segno = true)
                             // sem dizer o que é, o sinal no meio do compasso é a saída; no começo, a própria coda
                             if (dt.kid("coda") != null) measures[mi] = if (cur > 0) measures[mi].copy(toCoda = true) else measures[mi].copy(coda = true) }
@@ -384,11 +390,12 @@ object MusicXml {
                                 nn.kids("articulations").flatMap { it.kids() }.forEach { a -> Articulation.entries.firstOrNull { it.xml == a.tagName }?.let { add(it) } ?: run { warn += "Articulação \"${a.tagName}\" ignorada" } }
                             }
                         }
+                        val trem = nots.firstNotNullOfOrNull { n -> n.path("ornaments", "tremolo")?.takeIf { it.getAttribute("type") in listOf("", "single") }?.textContent?.trim()?.toIntOrNull() }?.coerceIn(0, 3) ?: 0
                         val id = ids()
                         durs.forEachIndexed { i, d ->
                             buf.evs += Event(if (i == 0) id else ids(), d, listOfNotNull(pitch?.let { Note(it, tie || i < durs.lastIndex) }),
                                 if (i == 0) arts else emptySet(), if (i == 0 && dyn != null && dynStaff == st) dyn else null, if (i == 0) words else null,
-                                if (i == 0 && pitch != null) graces.remove(c.str("voice") ?: "1").orEmpty().take(6) else emptyList(), if (i == 0 && pitch != null) lyrics else emptyList())
+                                if (i == 0 && pitch != null) graces.remove(c.str("voice") ?: "1").orEmpty().take(6) else emptyList(), if (i == 0 && pitch != null) lyrics else emptyList(), if (pitch == null) 0 else trem)
                         }
                         if (dynStaff == st) dyn = null
                         words = null
@@ -416,8 +423,8 @@ object MusicXml {
                 val len = if (sung > cap) minOf(sung, 4 * cap) else if (me != null && maxAt in 1 until cap && (mi == 0 || me.getAttribute("implicit") == "yes")) maxAt else if (was != null) sung else 0
                 if (len > (was ?: 0)) measures[mi] = measures[mi].copy(length = len)
                 voices.forEachIndexed { s, map ->
-                    val vs = map.values.map { b -> if (b.evs.all { it.isRest && it.articulations.isEmpty() && it.dynamic == null && it.text == null }) emptyList() else fit(b.evs, maxOf(cap, measures[mi].length ?: 0), mi) }
-                        .filter { it.isNotEmpty() }
+                    val vs = (if (own && map.keys.all { it.toIntOrNull() != null }) map.entries.groupBy { (it.key.toInt() - 1).mod(4) }.let { g -> List((g.keys.maxOrNull() ?: -1) + 1) { g[it]?.first()?.value ?: VoiceBuf() } } else map.values).map { b -> if (b.evs.all { it.isRest && it.articulations.isEmpty() && it.dynamic == null && it.text == null }) emptyList() else fit(b.evs, maxOf(cap, measures[mi].length ?: 0), mi) }
+                        .let { l -> if (own) l.dropLastWhile { it.isEmpty() } else l.filter { it.isNotEmpty() } }
                     if (vs.size > 4) warn += "Mais de quatro vozes no compasso ${mi + 1}"
                     // clave escrita na barra final já é a do compasso seguinte
                     val full = measures[mi].length ?: cap; val (inside, next) = middle[s].entries.partition { it.key < full }
@@ -457,6 +464,8 @@ object MusicXml {
             measures[m] = x
             return ds || dc || fine || out
         }
+
+        private fun swing(sound: Element, m: Int) { sound.kid("swing")?.let { s -> measures[m] = measures[m].copy(swing = s.kid("straight") == null && (s.int("first") ?: 2) > (s.int("second") ?: 1)) } }
 
         private fun setTempo(m: Int, bpm: Double) { if (measures[m].bpm == null && bpm in 5.0..600.0) measures[m] = measures[m].copy(bpm = bpm) }
 

@@ -3,6 +3,7 @@ package app.pautas.core.layout
 import app.pautas.core.model.Clef
 import app.pautas.core.model.Loc
 import app.pautas.core.model.Mark
+import app.pautas.core.model.Pen
 import app.pautas.core.model.Sign
 import kotlin.math.hypot
 import kotlin.math.max
@@ -45,7 +46,7 @@ class Curve(val x1: Float, var y1: Float, val x2: Float, var y2: Float, val bow:
 }
 
 /** Traço livre de uma anotação. */
-class Ink(val xs: FloatArray, val ys: FloatArray) : Prim(0) {
+class Ink(val xs: FloatArray, val ys: FloatArray, val pen: Pen = Pen.BLUE) : Prim(0) {
     override fun shift(dy: Float) { for (i in ys.indices) ys[i] += dy }
     override val top get() = ys.min()
     override val bottom get() = ys.max()

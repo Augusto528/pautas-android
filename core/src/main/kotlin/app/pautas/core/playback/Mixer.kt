@@ -32,10 +32,10 @@ class Mixer(score: Score, val perf: Performance, private val synth: Synth) {
     @Volatile var speed = 1.0
     @Volatile var metronome = false
     @Volatile var chords = true
-    /** Ao chegar ao fim do trecho, volta ao começo dele. */
+    /** Ao chegar ao fim do trecho, volta ao começo dele; sem trecho, repete a música inteira. */
     @Volatile var loop = false
     val duration = perf.seconds(perf.length)
-    val done get() = over || next >= evs.size && position >= duration
+    val done get() = over || !loop && next >= evs.size && position >= duration
 
     init {
         score.parts.forEachIndexed { i, p -> synth.program(i, p.inst.program, p.inst.drums) }
@@ -77,8 +77,8 @@ class Mixer(score: Score, val perf: Performance, private val synth: Synth) {
     fun render(out: FloatArray, frames: Int) {
         var done = 0
         while (done < frames) {
-            val end = until
-            if (end != null && !over && position >= end - 1e-9) if (loop && end > from) seek(from) else { synth.silence(); over = true }
+            val part = until; val end = part ?: duration.takeIf { loop && it > 0 }
+            if (end != null && !over && position >= end - 1e-9) if (part == null) seek(0.0) else if (loop && end > from) seek(from) else { synth.silence(); over = true }
             while (!over && (count.firstOrNull()?.time ?: Double.MAX_VALUE) <= position + 1e-9) count.removeFirst().let { if (it.on) synth.noteOn(it.ch, it.key, it.vel) else synth.noteOff(it.ch, it.key) }
             while (!over && next < evs.size && evs[next].time <= position + 1e-9) {
                 val e = evs[next++]

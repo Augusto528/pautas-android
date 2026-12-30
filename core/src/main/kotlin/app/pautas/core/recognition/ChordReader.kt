@@ -34,6 +34,27 @@ class ChordReader(private val net: SymbolNet = default) {
         return best
     }
 
+    /** Traços de cada letra de uma cifra que já se sabe qual é, com a classe dela; nulo se o texto tem letra que a rede não conhece. */
+    fun align(strokes: List<Stroke>, text: String): List<Pair<List<Stroke>, Int>>? {
+        val t = raw(text); val s = strokes.sortedBy { it.x0 + it.x1 }; val n = s.size
+        if (n > MAX || t.length > n || t.any { "$it" !in CLASSES }) return null
+        var best: List<Pair<List<Stroke>, Int>>? = null; var top = -1e9f
+        for (first in 1..minOf(PER, n - t.length + 1)) {
+            val h = s.subList(0, first).let { l -> l.maxOf { it.y1 } - l.minOf { it.y0 } }; if (h < .3f) continue
+            val seen = HashMap<Int, FloatArray>()
+            fun go(i: Int, k: Int, score: Float, l: List<Pair<List<Stroke>, Int>>) {
+                if (score <= top) return
+                if (k == t.length) { if (i == n) { top = score; best = l }; return }
+                for (j in i + 1..minOf(i + PER, n - (t.length - k - 1))) if (i > 0 || j == first) { val g = s.subList(i, j)
+                    val p = seen.getOrPut(i * 64 + j) { net.classify(g.map { it.scale(2.5f / h) }) }
+                    val y = CLASSES.indexOf("${t[k]}").let { if (t[k] == 'm' && p[CLASSES.indexOf("M")] > p[it]) CLASSES.indexOf("M") else it }
+                    go(j, k + 1, score + ln(p[y] + 1e-6f) * (j - i), l + (g to y)) }
+            }
+            go(0, 0, 0f, emptyList())
+        }
+        return best
+    }
+
     private fun raw(t: String) = t.replace('M', 'm').replace('°', '0')
     private fun spell(r: String) = r.replace("7m", "7M").replace('0', '°')
     private fun split(r: String): Triple<String, String, String?> {
@@ -53,6 +74,7 @@ class ChordReader(private val net: SymbolNet = default) {
         // shortcut: sufixos entre parênteses, sus e dim só pelo teclado; treinar mais letras se fizerem falta
         private val SUFFIXES = listOf("", "m", "7", "m7", "7m", "6", "m6", "9", "m9", "2", "4", "5", "11", "m11", "13", "0", "07", "+", "m7b5", "7b5", "7#5", "7b9", "7#9", "7#11", "7b13", "74", "79", "7m9")
         val CLASSES = "ABCDEFG#bmM012345679/+".map { "$it" } + "Junk"
-        val default by lazy { SymbolNet(SymbolNet::class.java.getResourceAsStream("/chords.bin")!!.readBytes(), null, CLASSES.size) }
+        val bytes by lazy { SymbolNet::class.java.getResourceAsStream("/chords.bin")!!.readBytes() }
+        val default by lazy { SymbolNet(bytes, null, CLASSES.size) }
     }
 }

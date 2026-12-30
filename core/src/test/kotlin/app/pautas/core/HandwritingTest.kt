@@ -52,4 +52,16 @@ class HandwritingTest {
         store.reset(); assertSame(SymbolNet.default, store.current().first); assertEquals(16, store.samples().size)
         dir.deleteRecursively()
     }
+
+    /** Alguém cujo sustenido são só dois traços cruzados: depois das correções, "F#" é lido, e o "F" sozinho continua. */
+    @Test fun `aprende com as cifras corrigidas`() {
+        fun f(x: Float) = listOf(st(x to 0f, x to 2.5f), st(x to 0f, x + 1.4f to 0f), st(x to 1.2f, x + 1f to 1.2f))
+        fun odd(x: Float) = listOf(st(x to .2f, x + .9f to 1.3f), st(x + .9f to .2f, x to 1.3f), st(x to .75f, x + .9f to .75f))
+        fun s(t: String, ink: List<Stroke>) = Samples.of(Reading.of("Cifra")!!, 0, t, ink, 5f, 1f, "").single()
+        val l = (1..8).flatMap { listOf(s("F#", f(0f) + odd(1.9f)), s("F", f(0f))) }
+        assertEquals(listOf(3, 3), ChordReader().align(l[0].strokes, "F#")!!.map { it.first.size }); assertNull(ChordReader().align(l[0].strokes, "F(9)"))
+        val fit = Trainer.chords(l)!!; println("cifras: ${fit.before} -> ${fit.after} de ${fit.total}"); assertTrue(fit.better); assertEquals(16, fit.after)
+        val dir = createTempDirectory().toFile(); val store = HandStore(dir); store.adoptChords(fit); assertTrue(store.adjusted); assertEquals("F#", store.chords().read(l[0].strokes)!!.text)
+        store.reset(); assertFalse(store.adjusted); assertNull(Trainer.chords(emptyList())); dir.deleteRecursively()
+    }
 }
