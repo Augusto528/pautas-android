@@ -60,16 +60,16 @@ class Engraver(private val score: Score, private val only: Int? = null) {
         val measured = measureAll()
 
         var y = margin
-        val title = if (score.title.isEmpty()) null else Text(score.title, pageW / 2, y + 3f, 4f, Align.CENTER, bold = true)
+        val title = if (score.title.isEmpty()) null else Text(score.title, pageW / 2, y + 3f, shrink(score.title, 4f, 1f), Align.CENTER, bold = true)
         title?.let { pages[0].prims += it; y += 4.5f }
-        only?.let { pages[0].prims += Text(score.parts[it].name, margin, y + 1f, 2f) }
-        if (score.composer.isNotEmpty()) pages[0].prims += Text(score.composer, pageW - margin, y + 1f, 1.8f, Align.RIGHT)
+        only?.let { pages[0].prims += Text(score.parts[it].name, margin, y + 1f, shrink(score.parts[it].name, 2f, .48f)) }
+        if (score.composer.isNotEmpty()) pages[0].prims += Text(score.composer, pageW - margin, y + 1f, shrink(score.composer, 1.8f, if (only != null) .48f else 1f), Align.RIGHT)
         if (score.composer.isNotEmpty() || only != null) y += 2.5f
         y += 1.5f
 
         var from = 0
         while (from < score.measures.size) {
-            val names = if (only != null) 0f else staves.maxOf { textWidth(if (from == 0) it.p.name else it.p.inst.abbr, 1.7f) } + 1.8f
+            val names = if (only != null) 0f else staves.maxOf { textWidth(if (from == 0) it.p.short else it.p.inst.abbr, 1.7f) } + 1.8f
             val x0 = margin + names
             val avail = pageW - margin - x0
             val head = headerWidth(from)
@@ -342,7 +342,7 @@ class Engraver(private val score: Score, private val only: Int? = null) {
         }
         if (only == null) staves.groupBy { it.part }.values.forEach { l ->
             val i = staves.indexOf(l.first()); val j = staves.indexOf(l.last())
-            out += Text(if (first) l[0].p.name else l[0].p.inst.abbr, x0 - 1.6f, (ys[i] + ys[j]) / 2 + 2.6f, 1.7f, Align.RIGHT)
+            out += Text(if (first) l[0].p.short else l[0].p.inst.abbr, x0 - 1.6f, (ys[i] + ys[j]) / 2 + 2.6f, 1.7f, Align.RIGHT)
         }
         for (m in ms) score.measures[m.index].volta?.let { v ->
             val y = min(-3f, out.minOf { it.top } + 0f).coerceAtLeast(-9f)
@@ -430,22 +430,26 @@ class Engraver(private val score: Score, private val only: Int? = null) {
     private fun tempo(out: MutableList<Prim>, m: Measure, mp: MeasurePos, roof: Float) {
         if (m.bpm == null && m.tempoText == null) return
         var x = if (mp.index == 0) mp.x0 else mp.contentX
-        val y = min(-3.4f, roof - .4f)
+        val label = m.bpm?.let { "= ${if (it % 1.0 == 0.0) it.toInt().toString() else it.toString()}" }
+        val w = (m.tempoText?.let { textWidth(it, 2.1f) + 1f } ?: 0f) + (label?.let { 1.4f + textWidth(it, 1.8f) } ?: 0f)
+        val y = minOf(-3.4f, roof - .4f, free(out, x, x + w))
         m.tempoText?.let { out += Text(it, x, y, 2f, bold = true); x += textWidth(it, 2.1f) + 1f }
-        m.bpm?.let {
+        label?.let {
             out += Glyph(0xECA5, x, y, 0, .7f)
-            out += Text("= ${if (it % 1.0 == 0.0) it.toInt().toString() else it.toString()}", x + 1.4f, y, 1.8f)
+            out += Text(it, x + 1.4f, y, 1.8f)
         }
     }
 
+    /** Linha de base livre entre [x0] e [x1], acima do que já foi desenhado ali. */
+    private fun free(out: List<Prim>, x0: Float, x1: Float) = min(-1.4f, (out.filter { p -> box(p).let { it[2] > x0 && it[0] < x1 } }.minOfOrNull { it.top } ?: 0f) - .6f)
+
     /** Segno, coda, Fine e saltos, acima do que já houver no lugar deles. */
     private fun jumps(out: MutableList<Prim>, ms: List<MeasurePos>) {
-        fun free(x0: Float, x1: Float) = min(-1.4f, (out.filter { p -> box(p).let { it[2] > x0 && it[0] < x1 } }.minOfOrNull { it.top } ?: 0f) - .6f)
         for (mp in ms) { val m = score.measures[mp.index]
             var x = if (mp === ms[0]) mp.contentX - 1.5f else mp.x0
-            for (coda in listOf(false, true)) if (if (coda) m.coda else m.segno) { val y = free(x, x + 3); out.tag(Mark.Sign(mp.index, coda)) { out += Glyph(if (coda) 0xE048 else 0xE047, x, if (coda) y - .4f else y, 0, .8f) }; x += 3.4f }
+            for (coda in listOf(false, true)) if (if (coda) m.coda else m.segno) { val y = free(out, x, x + 3); out.tag(Mark.Sign(mp.index, coda)) { out += Glyph(if (coda) 0xE048 else 0xE047, x, if (coda) y - .4f else y, 0, .8f) }; x += 3.4f }
             val t = listOfNotNull("Fine".takeIf { m.fine }, "Para a Coda".takeIf { m.toCoda }, m.jump?.label).joinToString("   ")
-            if (t.isNotEmpty()) { val w = textWidth(t, 1.8f); val y = free(mp.x1 - w, mp.x1); out.tag(Mark.Jump(mp.index)) { out += Text(t, mp.x1 - .2f, y, 1.8f, Align.RIGHT, bold = true) } }
+            if (t.isNotEmpty()) { val w = textWidth(t, 1.8f); val y = free(out, mp.x1 - w, mp.x1); out.tag(Mark.Jump(mp.index)) { out += Text(t, mp.x1 - .2f, y, 1.8f, Align.RIGHT, bold = true) } }
         }
     }
 
@@ -692,6 +696,10 @@ class Engraver(private val score: Score, private val only: Int? = null) {
     }
 
     private operator fun Pair<Int, Int>.compareTo(o: Pair<Int, Int>) = compareValuesBy(this, o, { it.first }, { it.second })
+    /** Tamanho em que [s] cabe na fração [part] da largura útil da folha. */
+    private fun shrink(s: String, size: Float, part: Float) = min(size, (pageW - 2 * margin) * part / (s.length * .5f))
+    /** Nome da pauta sem empurrar a música para fora da folha. */
+    private val Part.short get() = if (name.length > 32) name.take(31) + "…" else name
     private fun textWidth(s: String, size: Float) = s.length * size * .5f
 
     private companion object {

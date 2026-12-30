@@ -114,6 +114,7 @@ class EditorModel(context: Context, private val library: Library, val id: String
         typed = null; score = s; layouts.trySend(s)
         canUndo = undoStack.isNotEmpty(); canRedo = redoStack.isNotEmpty()
         if (selection.isNotEmpty()) { val live = s.locate().map { it.second.id }.toHashSet(); selection = selection.filterTo(HashSet()) { it in live } }
+        only = only?.takeIf { it < s.parts.size }           // desfazer pode ter levado a parte que estava na tela
         spot = spot?.takeIf { it.part < s.parts.size && it.measure < s.measures.size }
         dirty = true; saveJob?.cancel()
         saveJob = scope.launch { delay(800); flush() }
@@ -148,7 +149,7 @@ class EditorModel(context: Context, private val library: Library, val id: String
 
     fun accidental(a: Int) { if (tool == Tool.INSERT || selection.isEmpty()) alter = if (alter == a) null else a else edit { setAlter(it, selection, a) } }
     fun articulation(a: Articulation) = selected { s -> edit { toggleArticulation(it, s, a) } }
-    fun dynamic(d: Dynamic?) = selected { s -> val first = score!!.locate().first { it.second.id in s }.second.id; edit { setDynamic(it, setOf(first), d) } }
+    fun dynamic(d: Dynamic?) = selected { s -> val first = score!!.locate().first { it.second.id in s }.second.id; edit { setDynamic(it, if (d == null) s else setOf(first), d) } }
     fun tie() = selected { s -> edit { toggleTie(it, s) } }
     fun span(t: SpanType) = selected { s -> edit { toggleSpan(it, s, t) } }
     fun tuplet(actual: Int, normal: Int) = selected { s -> edit { toggleTuplet(it, s, actual, normal) } }
@@ -162,7 +163,8 @@ class EditorModel(context: Context, private val library: Library, val id: String
         val (c, concert) = clipboard ?: return Unit.also { messages.trySend("Nada copiado ainda") }
         if (concert != score!!.concert) return Unit.also { messages.trySend("Copiado com o som real ${if (concert) "ligado" else "desligado"}. Copie de novo") }
         val at = spot ?: return Unit.also { messages.trySend("Toque no compasso onde quer colar") }
-        val sel = selection.firstNotNullOfOrNull { i -> edits.find(score!!, i) }
+        // depois da última nota escolhida na primeira pauta e voz da seleção
+        val sel = score!!.locate().filter { it.second.id in selection }.map { it.first }.toList().let { l -> l.lastOrNull { it.part == l[0].part && it.staff == l[0].staff && it.voice == l[0].voice } }
         val l = sel?.let { it.copy(index = it.index + 1) } ?: Loc(at.part, at.staff, at.measure, voice, Int.MAX_VALUE)
         edit { s -> paste(s, c, l.copy(index = l.index.coerceAtMost(s.voice(l).size))) }
     }

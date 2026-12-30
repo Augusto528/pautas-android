@@ -110,6 +110,8 @@ fun LibraryScreen(library: Library, onTrain: () -> Unit, onOpen: (String) -> Uni
     } }
 
     val folders = list.orEmpty().map { it.folder }.filter { it.isNotEmpty() }.distinct().sorted()
+    // a última partitura da pasta saiu dela: volta a mostrar todas
+    LaunchedEffect(list) { if (list != null && folder != null && folder !in folders) folder = null }
     val import = { pick.launch(arrayOf("*/*")) }
     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) { BoxWithConstraints(Modifier.safeDrawingPadding()) {
         val narrow = maxWidth < 840.dp

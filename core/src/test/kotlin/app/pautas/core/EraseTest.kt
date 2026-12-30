@@ -29,7 +29,7 @@ class EraseTest {
                 l is Mark.ClefAt && l.tick == 0 && l.measure > 0 && s.bar(l.part, l.staff, l.measure).clef == null || l is Mark.Key && s.measures[l.measure].key == null -> false  // repetidos no começo da linha
                 l is Mark.Flag -> false                                     // o grupo muda de composição
                 k is Mark.OfEvent && l is Mark.OfEvent && l.id == k.id -> k is Mark.Accidental || k is Mark.Dot || k is Mark.Art || k is Mark.Dyn || k is Mark.Tie || k is Mark.Words || k is Mark.Lyric || k is Mark.Grace && l !is Mark.Grace && l !is Mark.Accidental
-                (k is Mark.Whole || k is Mark.Head) && l is Mark.Line -> false
+                (k is Mark.Whole || k is Mark.Head) && (l is Mark.Line || l is Mark.Tie) -> false      // a ligadura até uma nota apagada não liga nada
                 k is Mark.Line && k.span.type.octave != 0 -> l !is Mark.Head && l !is Mark.Accidental && l !is Mark.Tie       // as notas mudam de altura
                 k is Mark.Group || k is Mark.Key -> l !is Mark.Accidental && l !is Mark.Group && l !is Mark.Key
                 k is Mark.Flag || k is Mark.Dot -> l !is Mark.Whole          // pausas cedem lugar

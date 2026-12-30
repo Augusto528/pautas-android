@@ -10,6 +10,7 @@ import android.media.AudioFormat
 import android.media.AudioManager
 import android.media.AudioTrack
 import android.os.Process
+import android.util.Log
 import app.pautas.core.model.Score
 import app.pautas.core.playback.Mixer
 import app.pautas.core.playback.Performance
@@ -35,7 +36,8 @@ class Player(private val context: Context, private val onEnd: () -> Unit) {
 
     private class Session(val mixer: Mixer, val synth: SoundFont) { @Volatile var run = true; @Volatile var heard = 0.0 }
     @Volatile private var session: Session? = null
-    private var thread: Thread? = null
+    /** Linha que pode tocar; a que deixou de ser esta para sozinha, mesmo ainda preparando o som. */
+    @Volatile private var thread: Thread? = null
 
     var speed = 1.0
         set(v) { field = v; session?.mixer?.speed = v }
@@ -57,29 +59,33 @@ class Player(private val context: Context, private val onEnd: () -> Unit) {
         pause()
         if (am.requestAudioFocus(focus) != AudioManager.AUDIOFOCUS_REQUEST_GRANTED) { onEnd(); return }
         context.registerReceiver(noisy, IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY)); listening = true
-        thread = Thread({ run(score, count, range) }, "pautas-audio").apply { start() }
+        Thread({ run(score, count, range) }, "pautas-audio").also { thread = it; it.start() }
     }
 
     fun balance(score: Score) { session?.let { s -> synchronized(s) { s.mixer.balance(score) } } }
 
     fun pause() {
-        stopping = true
+        val t = thread; thread = null
         session?.run = false
-        thread?.join(2000); thread = null
-        stopping = false
+        t?.join(2000)
         am.abandonAudioFocusRequest(focus)
         if (listening) { context.unregisterReceiver(noisy); listening = false }
     }
 
-    @Volatile private var stopping = false
-
     private fun run(score: Score, count: Boolean, range: (Performance) -> Pair<Double, Double?>) {
+        // sem saída de som, por exemplo: a tela volta ao botão de tocar, em vez de o app fechar
+        try { sound(score, count, range) } catch (e: Exception) { Log.e("Pautas", "tocar", e) }
+        if (thread === Thread.currentThread()) { am.abandonAudioFocusRequest(focus); onEnd() }
+    }
+
+    private fun sound(score: Score, count: Boolean, range: (Performance) -> Pair<Double, Double?>) {
         Process.setThreadPriority(Process.THREAD_PRIORITY_AUDIO)
         val synth = SoundFont(loadFont(context), RATE)
         try {
             val m = Mixer(score, Performance.of(score), synth).also { it.speed = speed; it.metronome = metronome; it.chords = chords; it.loop = loop }
             range(m.perf).let { (a, b) -> m.start(a, b, count) }
-            val s = Session(m, synth).also { it.heard = m.origin; it.run = !stopping; session = it }
+            val s = Session(m, synth).also { it.heard = m.origin; session = it }
+            if (thread !== Thread.currentThread()) s.run = false          // pausaram enquanto o som era preparado
             val fmt = AudioFormat.Builder().setSampleRate(RATE).setEncoding(AudioFormat.ENCODING_PCM_FLOAT).setChannelMask(AudioFormat.CHANNEL_OUT_STEREO).build()
             val size = maxOf(AudioTrack.getMinBufferSize(RATE, AudioFormat.CHANNEL_OUT_STEREO, AudioFormat.ENCODING_PCM_FLOAT), BLOCK * 8 * 6)
             val track = AudioTrack.Builder().setAudioAttributes(attrs).setAudioFormat(fmt).setBufferSizeInBytes(size).build()
@@ -95,7 +101,6 @@ class Player(private val context: Context, private val onEnd: () -> Unit) {
                     s.heard = (m.position - queued * m.speed / RATE).coerceIn(m.origin, maxOf(m.origin, m.duration))
                     if (m.done) tail -= BLOCK
                 }
-                if (s.run) { s.run = false; onEnd() }
                 track.pause(); track.flush()
             } finally { track.release() }
         } finally { synth.close() }

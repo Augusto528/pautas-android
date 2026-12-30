@@ -87,10 +87,13 @@ class Performance(val notes: List<PlayNote>, val bars: List<PlayBar>, val tempos
                 for (st in part.staves) staff(score, p, part, st, bars, notes, holds)
             }
             // A fermata estica o andamento do trecho em que ocorre.
+            var held = 0        // fermatas que se sobrepõem são uma só
             for ((a, b) in holds.toSortedMap()) {
+                if (a < held) continue
                 val i = tempos.indexOfLast { it.tick <= a }
                 val base = tempos[i].bpm
                 if (tempos.any { it.tick in (a + 1) until b }) continue
+                held = b
                 if (tempos[i].tick == a) tempos[i] = Tempo(a, base / 1.8) else tempos.add(i + 1, Tempo(a, base / 1.8))
                 val j = tempos.indexOfLast { it.tick <= a } + 1
                 if (tempos.getOrNull(j)?.tick != b) tempos.add(j, Tempo(b, base))
@@ -116,15 +119,24 @@ class Performance(val notes: List<PlayNote>, val bars: List<PlayBar>, val tempos
         private fun staff(score: Score, p: Int, part: Part, st: Staff, bars: List<PlayBar>, out: MutableList<PlayNote>, holds: MutableMap<Int, Int>) {
             // Dinâmica escrita: velocidade por posição (compasso, tick), com garfos interpolados.
             data class Pos(val m: Int, val t: Int)
+            fun Event.lasting() = dynamic != null && dynamic != Dynamic.SF && dynamic != Dynamic.SFZ
+            // a pauta sem dinâmica própria, como a da mão esquerda, segue a outra da mesma parte
+            fun marked(s: Staff) = s.spans.any { it.type.wedge } || s.bars.any { b -> b.voices.any { v -> v.any { it.lasting() } } }
+            val lead = if (marked(st)) st else part.staves.firstOrNull(::marked) ?: st
             val pos = HashMap<Long, Pos>()
+            val hits = HashMap<Int, Int>()          // ataques que não mudam a dinâmica do que vem depois
             val marks = sortedMapOf<Int, Int>()      // posição absoluta escrita → velocidade
             val starts = score.measures.indices.runningFold(0) { a, m -> a + score.capacity(m) }
-            st.bars.forEachIndexed { m, b -> for (v in b.voices) { var t = 0; for (e in v) {
-                pos[e.id] = Pos(m, t); e.dynamic?.let { marks[starts[m] + t] = it.velocity }; t += e.ticks
+            for (s in setOf(st, lead)) s.bars.forEachIndexed { m, b -> for (v in b.voices) { var t = 0; for (e in v) {
+                pos[e.id] = Pos(m, t)
+                e.dynamic?.let { d -> val at = starts[m] + t
+                    if (s === lead && e.lasting()) marks[at] = (if (d == Dynamic.FP) Dynamic.P else d).velocity
+                    if (s === st && (!e.lasting() || d == Dynamic.FP)) hits[at] = d.velocity }
+                t += e.ticks
             } } }
             fun abs(id: Long) = pos[id]?.let { starts[it.m] + it.t }
             class Ramp(val a: Int, val b: Int, val v0: Int, val v1: Int)
-            val ramps = st.spans.filter { it.type.wedge }.mapNotNull { s ->
+            val ramps = lead.spans.filter { it.type.wedge }.mapNotNull { s ->
                 val a = abs(s.start) ?: return@mapNotNull null; val b = abs(s.end) ?: return@mapNotNull null
                 val v0 = marks.headMap(a + 1).values.lastOrNull() ?: 76
                 val target = marks.tailMap(a + 1).entries.firstOrNull { it.key <= b + TPQ }?.value
@@ -132,6 +144,7 @@ class Performance(val notes: List<PlayNote>, val bars: List<PlayBar>, val tempos
             }.sortedBy { it.a }
             for (r in ramps) marks.putIfAbsent(r.b, r.v1)
             fun vel(at: Int): Int {
+                hits[at]?.let { return it }
                 val r = ramps.lastOrNull { at in it.a..it.b }
                 if (r != null && r.b > r.a) return r.v0 + (r.v1 - r.v0) * (at - r.a) / (r.b - r.a)
                 return marks.headMap(at + 1).values.lastOrNull() ?: 76
@@ -164,7 +177,8 @@ class Performance(val notes: List<PlayNote>, val bars: List<PlayBar>, val tempos
                         e.graces.forEachIndexed { i, g -> val a0 = gs - gl * (e.graces.size - i); out += PlayNote(p, score.sounding(part, g).coerceIn(0, 127), (vl * .85).toInt().coerceAtLeast(1), a0, a0 + gl) }
                         for (n in e.notes) {
                             val k = score.sounding(part, n.pitch).coerceIn(0, 127)
-                            val held = open.remove(k)?.takeIf { it.end == s }
+                            val before = open.remove(k); val held = before?.takeIf { it.end == s }
+                            if (held == null) before?.let { out += it }     // o compasso acabou antes da continuação
                             val cut = if (n.tie) end else s + (e.ticks * gate).toInt()
                             if (Articulation.TRILL in a && !part.inst.drums) {
                                 val d = n.pitch.diatonic + 1

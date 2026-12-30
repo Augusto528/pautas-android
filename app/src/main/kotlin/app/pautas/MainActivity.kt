@@ -1,10 +1,12 @@
 package app.pautas
 
 import android.content.Intent
+import android.graphics.Color
 import android.net.Uri
 import android.os.Bundle
 import android.util.Log
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.material3.AlertDialog
@@ -41,7 +43,8 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
         if (state == null) take(intent)         // ao recriar a tela, o arquivo já foi importado
-        enableEdgeToEdge()
+        // o app é sempre claro: com o tablet no modo escuro, os ícones do sistema sumiriam no fundo
+        SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT).let { enableEdgeToEdge(it, it) }
         setContent {
             PautasTheme {
                 val library = remember { Library(File(filesDir, "scores").apply { mkdirs() }) }

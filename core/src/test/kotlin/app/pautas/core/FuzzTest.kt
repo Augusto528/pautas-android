@@ -66,6 +66,8 @@ class FuzzTest {
         val evs = s.locate().toList(); val ids = evs.map { it.second.id }
         assertEquals(ids.size, ids.toSet().size, "identificador repetido")
         assertTrue(evs.all { (_, e) -> e.notes.map { it.pitch.diatonic }.let { it == it.sorted() } }, "acorde fora de ordem")
+        for (p in s.parts) for (st in p.staves) for (b in st.bars) for (v in b.voices) v.withIndex().filter { it.value.dur.tuplet != null }.groupBy { it.value.dur.tuplet!!.id }.values.forEach { g ->
+            assertTrue(g.last().index - g.first().index == g.size - 1 && g.sumOf { it.value.ticks } % Base.N64.ticks == 0, "quiáltera partida") }
         for (p in s.parts) for (st in p.staves) { assertEquals(s.measures.size, st.bars.size)
             st.bars.forEachIndexed { m, b -> for (v in b.voices) assertTrue(v.sumOf { it.ticks } <= s.capacity(m), "compasso ${m + 1} transborda") }
             assertTrue(st.spans.all { it.start in ids && it.end in ids }, "ligadura sem nota") }
